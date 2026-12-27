@@ -70,7 +70,7 @@ function regular(data, d) {
 export function dayText(data, items, d, label) {
   const { note, list } = dayInfo(data, d), due = (items || []).filter(q => q.date === d);
   const lines = [`${label ? label + ' ' : ''}${md(d)}`, ...(list.length ? list : [note])];
-  for (const q of due) lines.push(`${q.hw ? '要交' : '小考'}：${q.course}${q.note ? '，' + q.note : ''}`);
+  for (const q of due) lines.push(`${q.hw ? '要交' : q.kind}：${q.course}${q.note ? '，' + q.note : ''}`);
   for (const e of data.exams) if (e.start <= d && d <= e.end) lines.push(`${e.name}進行中`);
   if (!items) lines.push('（現在讀不到小考和功課）');
   return lines.join('\n');
@@ -78,7 +78,7 @@ export function dayText(data, items, d, label) {
 
 export function dueText(data, items, now, ids) {
   const all = [
-    ...(items || []).filter(q => q.hw || q.date >= now).map(q => ({ d: q.date, t: `${ids ? `[編號 ${q.id}] ` : ''}${q.course} ${q.hw ? '功課' : '小考'}${q.note ? '，' + q.note : ''}` })),
+    ...(items || []).filter(q => q.hw || q.date >= now).map(q => ({ d: q.date, t: `${ids ? `[編號 ${q.id}] ` : ''}${q.course} ${q.kind}${q.note ? '，' + q.note : ''}` })),
     ...data.exams.filter(e => e.end >= now).map(e => ({ d: e.start, t: `${e.name}（到 ${md(e.end)}）` })),
   ].sort((a, b) => a.d < b.d ? -1 : 1);
   const lines = all.map(x => { const n = gap(now, x.d); return `${md(x.d)} ${x.t}，${n > 0 ? `還有 ${n} 天` : n ? '已經開始或過期' : '就是今天'}`; });
@@ -123,15 +123,15 @@ ${history.map(h => `使用者：${h.u}\n你：${h.a}`).join('\n') || '（沒有�
 
 一、只是問問題或聊天：{"do":"answer","reply":"你的回答"}
 二、要記下、修改或移除小考和功課：{"do":"change","list":[...]}，一句話說了幾件事就放幾項，最多三項，每一項是：
-- 新增：{"op":"add","kind":"quiz 或 hw","course":"科目","date":"YYYY-MM-DD","time":"時間","note":"範圍或內容"}
-- 修改：{"op":"edit","id":編號,"date":"","time":"","note":""}，只填有要改的，其他留空字串。只能改同一科，不能換科目
+- 新增：{"op":"add","kind":"類型","course":"科目","date":"YYYY-MM-DD","time":"時間","note":"範圍或內容"}
+- 修改：{"op":"edit","id":編號,"kind":"","date":"","time":"","note":""}，只填有要改的，其他留空字串。只能改同一科，不能換科目
 - 移除：{"op":"delete","id":編號}
 
 規則：
-- 老師考的都算 quiz，包括某一科的期中考和期末考；功課、作業、報告是 hw。
+- kind 只能是「小考」「期中考」「期末考」「功課」。沒說是哪種考試就寫小考；作業和報告都是功課。考試不能改成功課，要移除再新增。
 - 同一科、同一天已經有編號時，是要修改那一項，不要重複新增。不同科目一定是另一項，要用 add。
 - 一句話提到兩科，list 就要有兩項，不可以漏掉。例如編號 7 是國文小考，使用者說「國文改成上課時間考，同一天晚上八點還有英文考試」：
-  {"do":"change","list":[{"op":"edit","id":7,"date":"","time":"class","note":""},{"op":"add","kind":"quiz","course":"英文(一)","date":"那一天","time":"20:00","note":""}]}
+  {"do":"change","list":[{"op":"edit","id":7,"kind":"","date":"","time":"class","note":""},{"op":"add","kind":"小考","course":"英文(一)","date":"那一天","time":"20:00","note":""}]}
 - time 寫 24 小時制，例如晚上七點是 "19:00"；說在上課時間考就寫 "class"；沒說就空字串。時間不要寫進 note。
 - note 只寫那一項自己的範圍或內容，不要把別科的事寫進去；沒有就空字串。
 - 日期要查上面的表，不要自己算。同一句話前面說了日期，後面沒說，就是同一天。
@@ -148,11 +148,12 @@ async function get(url, key) {
 const owner = env => env.REPO.split('/')[0].toLowerCase();
 const site = env => `https://${owner(env)}.github.io/${env.REPO.split('/')[1]}/`;
 
+const EXAM = ['小考', '期中考', '期末考'];
 export function parseIssue(env, x) {
   if (x.pull_request || x.user?.login?.toLowerCase() !== owner(env)) return null; // 別人開的不算
-  const f = Object.fromEntries([...(x.body || '').matchAll(/^(科目|日期|範圍|繳交|內容)[：:][ \t]*(.*?)\s*$/gm)].map(m => [m[1], m[2]]));
+  const f = Object.fromEntries([...(x.body || '').matchAll(/^(科目|類型|日期|範圍|繳交|內容)[：:][ \t]*(.*?)\s*$/gm)].map(m => [m[1], m[2]]));
   const hw = !!f['繳交'], date = f['繳交'] || f['日期'] || '';
-  return f['科目'] && realDate(date) ? { id: x.number, course: f['科目'], date, note: f[hw ? '內容' : '範圍'] || '', hw } : null;
+  return f['科目'] && realDate(date) ? { id: x.number, course: f['科目'], date, note: f[hw ? '內容' : '範圍'] || '', hw, kind: hw ? '功課' : EXAM.includes(f['類型']) ? f['類型'] : '小考' } : null;
 }
 async function load(env) {
   const [data, items] = await Promise.all([
@@ -224,12 +225,13 @@ function classTime(data, d, course) {
   return c ? clock(data, c) : '';
 }
 
-// 把 AI 說的一項檢查一遍，整理成 { op, id, hw, course, date, note }；有問題就回傳要問使用者的話
+// 把 AI 說的一項檢查一遍，整理成 { op, id, kind, hw, course, date, note }；有問題就回傳要問使用者的話
 function check(data, items, x, now) {
   const old = x.op === 'add' ? null : (items || []).find(q => q.id === +x.id);
   if (x.op !== 'add' && !old) return '找不到你要改的那一項，請說清楚是哪一科、哪一天的。';
   if (x.op === 'delete') return { ...old, op: 'delete' };
-  const hw = old ? old.hw : x.kind === 'hw', kind = hw ? '功課' : '小考', text = v => String(v ?? '').replace(/\s+/g, ' ').trim();
+  const text = v => String(v ?? '').replace(/\s+/g, ' ').trim(), hw = old ? old.hw : text(x.kind) === '功課';
+  const kind = hw ? '功課' : EXAM.includes(text(x.kind)) ? text(x.kind) : old?.kind || '小考';
   const date = text(x.date) || old?.date || '', wanted = text(x.course) || old?.course || '';
   const courses = names(data, realDate(date) && date >= now ? date : now);
   // 只說「微積分」，或 AI 挑到別學期的「微積分(二)」，都換成那學期的
@@ -238,29 +240,29 @@ function check(data, items, x, now) {
   if (!course) return `是哪一科的${kind}？\n${courses.join('、')}`;
   if (!realDate(date) || date < now || gap(now, date) > 365) return `${course}的${kind}是哪一天？請連日期一起再說一次，例如「1/6 考${course}」。`;
   // 科目不同就是另一項：改成新增，原本那項留著，不然會被蓋掉
-  if (old && text(x.course) && course !== old.course) return check(data, items, { ...x, op: 'add', kind: old.hw ? 'hw' : 'quiz', date }, now);
+  if (old && text(x.course) && course !== old.course) return check(data, items, { ...x, op: 'add', kind: text(x.kind) || old.kind, date }, now);
   let time = text(x.time).replace(/(^|-)(\d):/g, '$10$2:');
   if (time === 'class') {
     time = classTime(data, date, course);
     if (!time) return `${md(date)}沒有${course}的課，請直接說幾點。`;
   } else if (!/^([01]\d|2[0-3]):[0-5]\d(-([01]\d|2[0-3]):[0-5]\d)?$/.test(time)) time = old?.note.match(TIME)?.[1] || '';
   const note = (text(x.note) || old?.note || '').replace(TIME, '').slice(0, 60);
-  return { op: x.op === 'edit' ? 'edit' : 'add', id: old?.id, hw, course, date, note: `${time} ${note}`.trim() };
+  return { op: x.op === 'edit' ? 'edit' : 'add', id: old?.id, kind, hw, course, date, note: `${time} ${note}`.trim() };
 }
 
 const OP = { add: '新增', edit: '改成', delete: '移除' };
-const show = q => `${OP[q.op]}${q.hw ? '功課' : '小考'}：${q.course}\n${md(q.date)}${q.note && ' ' + q.note}`;
+const show = q => `${OP[q.op]}${q.kind}：${q.course}\n${md(q.date)}${q.note && ' ' + q.note}`;
 function confirm(data, items, list, now) {
   const all = [];
   for (const x of list.slice(0, 3)) {
     const q = check(data, items, x, now);
     if (typeof q === 'string') return say(q);
     const old = (items || []).find(i => i.id === q.id);
-    if (q.op === 'edit' && old.course === q.course && old.date === q.date && old.note === q.note) continue; // 沒有不一樣
+    if (q.op === 'edit' && old.kind === q.kind && old.course === q.course && old.date === q.date && old.note === q.note) continue; // 沒有不一樣
     all.push(q);
   }
   if (!all.length) return say('這一項本來就是這樣記的，不用改。');
-  const pack = () => JSON.stringify(all.map(q => q.op === 'delete' ? ['delete', q.id] : [q.op, q.id || 0, +q.hw, q.course, q.date, q.note]));
+  const pack = () => JSON.stringify(all.map(q => q.op === 'delete' ? ['delete', q.id] : [q.op, q.id || 0, q.kind, q.course, q.date, q.note]));
   const body = () => `這樣對嗎？\n\n${all.map(show).join('\n\n')}`;
   // LINE 規定按鈕資料最多 300 字、內容最多 240 字，太長就縮短最長的備註
   while (pack().length > 300 || body().length > 240) { const q = all.reduce((a, b) => b.note.length > a.note.length ? b : a); if (!q.note) break; q.note = q.note.slice(0, -1); }
@@ -284,11 +286,11 @@ async function save(env, raw) {
     if (!r.ok) throw Error('GitHub ' + r.status);
   };
   try {
-    for (const [op, id, h, c, d, n] of list) {
-      const hw = !!h, old = op === 'add' ? null : open.filter(x => x.number === id).map(x => parseIssue(env, x))[0];
+    for (const [op, id, k, c, d, n] of list) {
+      const kind = k === 1 ? '功課' : k || '小考', hw = kind === '功課', old = op === 'add' ? null : open.filter(x => x.number === id).map(x => parseIssue(env, x))[0];
       if (op !== 'add' && !old) { done.push('有一項已經不在了，沒有更動。'); continue; }
       if (op === 'delete') { await send(`${api}/${id}`, 'PATCH', { state: 'closed' }); done.push(show({ ...old, op }).replace('移除', '已移除')); continue; }
-      const title = `${hw ? '功課' : '小考'}：${c} ${d}`, body = hw ? `科目：${c}\n繳交：${d}\n內容：${n}` : `科目：${c}\n日期：${d}\n範圍：${n}`, q = { op, hw, course: c, date: d, note: n };
+      const title = `${kind}：${c} ${d}`, body = hw ? `科目：${c}\n繳交：${d}\n內容：${n}` : `科目：${c}\n${kind === '小考' ? '' : `類型：${kind}\n`}日期：${d}\n範圍：${n}`, q = { op, kind, course: c, date: d, note: n };
       // 連按兩次「確定」也只會有一筆
       if (op === 'add' && open.some(x => x.title === title && (x.body || '').replace(/\r/g, '').trim() === body.trim())) { done.push(`${c}這一項已經有了。`); continue; }
       await send(op === 'add' ? api : `${api}/${id}`, op === 'add' ? 'POST' : 'PATCH', { title, body });
