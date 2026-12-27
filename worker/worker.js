@@ -124,12 +124,14 @@ ${history.map(h => `使用者：${h.u}\n你：${h.a}`).join('\n') || '（沒有�
 一、只是問問題或聊天：{"do":"answer","reply":"你的回答"}
 二、要記下、修改或移除小考和功課：{"do":"change","list":[...]}，一句話說了幾件事就放幾項，最多三項，每一項是：
 - 新增：{"op":"add","kind":"quiz 或 hw","course":"科目","date":"YYYY-MM-DD","time":"時間","note":"範圍或內容"}
-- 修改：{"op":"edit","id":編號,"course":"","date":"","time":"","note":""}，只填有要改的，其他留空字串
+- 修改：{"op":"edit","id":編號,"date":"","time":"","note":""}，只填有要改的，其他留空字串。只能改同一科，不能換科目
 - 移除：{"op":"delete","id":編號}
 
 規則：
 - 老師考的都算 quiz，包括某一科的期中考和期末考；功課、作業、報告是 hw。
-- 使用者說的科目和日期已經有編號時，是要修改那一項，不要重複新增。
+- 同一科、同一天已經有編號時，是要修改那一項，不要重複新增。不同科目一定是另一項，要用 add。
+- 一句話提到兩科，list 就要有兩項，不可以漏掉。例如編號 7 是國文小考，使用者說「國文改成上課時間考，同一天晚上八點還有英文考試」：
+  {"do":"change","list":[{"op":"edit","id":7,"date":"","time":"class","note":""},{"op":"add","kind":"quiz","course":"英文(一)","date":"那一天","time":"20:00","note":""}]}
 - time 寫 24 小時制，例如晚上七點是 "19:00"；說在上課時間考就寫 "class"；沒說就空字串。時間不要寫進 note。
 - note 只寫那一項自己的範圍或內容，不要把別科的事寫進去；沒有就空字串。
 - 日期要查上面的表，不要自己算。同一句話前面說了日期，後面沒說，就是同一天。
@@ -235,6 +237,8 @@ function check(data, items, x, now) {
   const course = courses.find(c => c === wanted) || courses.find(c => base && (c.startsWith(base) || base.startsWith(c.replace(/\(.*/, ''))));
   if (!course) return `是哪一科的${kind}？\n${courses.join('、')}`;
   if (!realDate(date) || date < now || gap(now, date) > 365) return `${course}的${kind}是哪一天？請連日期一起再說一次，例如「1/6 考${course}」。`;
+  // 科目不同就是另一項：改成新增，原本那項留著，不然會被蓋掉
+  if (old && text(x.course) && course !== old.course) return check(data, items, { ...x, op: 'add', kind: old.hw ? 'hw' : 'quiz', date }, now);
   let time = text(x.time).replace(/(^|-)(\d):/g, '$10$2:');
   if (time === 'class') {
     time = classTime(data, date, course);
