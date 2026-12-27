@@ -58,14 +58,15 @@ def parse_quiz(issue):
         return None
     if issue["user"]["login"].lower() != REPO.split("/")[0].lower():
         return None  # 專案是公開的，別人開的 issue 不算
-    field = dict(re.findall(r"^(科目|日期|範圍)[：:][ \t]*(.*?)\s*$", issue["body"] or "", re.M))
+    field = dict(re.findall(r"^(科目|日期|範圍|繳交|內容)[：:][ \t]*(.*?)\s*$", issue["body"] or "", re.M))
+    hw = bool(field.get("繳交"))  # 有「繳交」的是功課，其他是小考
     try:
-        day = dt.date.fromisoformat(field.get("日期", ""))
+        day = dt.date.fromisoformat(field.get("繳交") or field.get("日期", ""))
     except ValueError:
         return None
     if not field.get("科目"):
         return None
-    return {"course": field["科目"], "date": day.isoformat(), "note": field.get("範圍", "")}
+    return {"course": field["科目"], "date": day.isoformat(), "note": field.get("內容" if hw else "範圍", ""), "hw": hw}
 
 
 def quizzes():
@@ -103,7 +104,7 @@ def build_message(data, quiz_list, day):
     for label, when in (("今天", iso), ("明天", tomorrow)):
         for q in quiz_list:
             if q["date"] == when:
-                alerts.append(f"{label}小考：{q['course']}" + (f"（{q['note']}）" if q["note"] else ""))
+                alerts.append(f"{label}{'要交' if q.get('hw') else '小考'}：{q['course']}" + (f"（{q['note']}）" if q["note"] else ""))
                 worth = True
     for e in sorted(data["exams"], key=lambda e: e["start"]):
         left = (dt.date.fromisoformat(e["start"]) - day).days
@@ -116,7 +117,7 @@ def build_message(data, quiz_list, day):
 
     title = f"{day.month}/{day.day} 週{WEEKDAYS[day.weekday()]}："
     title += f"{len(classes)} 門課" if classes else "沒有課"
-    body = "\n".join(lines + ([""] + alerts if alerts else []) + ["", "有新的小考嗎？點這裡新增。"])
+    body = "\n".join(lines + ([""] + alerts if alerts else []) + ["", "有新的小考或功課嗎？點這裡新增。"])
     return title, body, worth
 
 
