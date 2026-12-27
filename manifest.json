@@ -1,0 +1,12 @@
+{
+  "name": "虎科大課表",
+  "short_name": "課表",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#d5e5fa",
+  "theme_color": "#d5e5fa",
+  "icons": [
+    {"src": "icon-180.png", "sizes": "180x180", "type": "image/png"},
+    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png"}
+  ]
+}

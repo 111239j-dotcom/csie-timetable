@@ -1,0 +1,31 @@
+# 虎科大課表
+
+手機課表網頁，加上每天早上 6 點的 ntfy 通知。用 GitHub Pages 和 GitHub Actions 執行，不需要主機。
+
+## 設定
+
+1. 把這個資料夾放進公開的 GitHub 專案 `csie-timetable`，分支名稱用 `main`。
+2. **Settings → Pages**：Source 選 `Deploy from a branch`，分支選 `main`、資料夾選 `/ (root)`。
+   網址是 `https://你的帳號.github.io/csie-timetable/`。
+3. **Settings → Secrets and variables → Actions**：新增 `NTFY_TOPIC`，填一個別人猜不到的頻道名稱（英文、數字、`-`、`_`）。
+4. iPhone 安裝 ntfy，訂閱同一個頻道名稱。
+5. **Actions → 每日課表通知 → Run workflow**：手機會立刻收到測試通知。
+6. 用 Safari 打開網址，按「分享 → 加入主畫面」。
+
+## 使用
+
+- **小考**：在「考試」頁填好，按「到 GitHub 送出」。只有專案主人開的 issue 才算。關閉 issue 就會移除。
+- **修改課表**：編輯 `data.json`。`day` 是星期（1–7），`start`、`end` 是節次。
+- **後台密碼**：在 `index.html` 的 `ADMIN_PASSWORD`。網頁程式碼是公開的，它只能避免隨手點進去；修改資料的權限由 GitHub 帳號控管。
+
+## 通知
+
+- 每天台北時間 01:17 執行、03:47 補一次，由 ntfy 在 06:00 送達。執行後才新增的小考，隔天才會出現。
+- 沒課的日子不通知；有小考、大考週，或大考倒數 14、7、3、1 天時仍會通知。
+- 專案 60 天沒有新的提交，GitHub 會停掉排程。快到期時通知會提醒，編輯並儲存一次 `data.json` 就能延長。
+- 如果常出現 429 錯誤（ntfy 限制流量），可以註冊免費的 ntfy 帳號，把 access token 存成 `NTFY_TOKEN`。
+
+## 資料來源
+
+- [虎科大 115 學年度行事曆](https://www.nfu.edu.tw/zh_tw/nfu_calendar)
+- 節次時間：虎科大教務查詢整合平台 2023 年的課表文件

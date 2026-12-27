@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="課表">
+<meta name="robots" content="noindex">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>虎科大課表</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#15161c);--ink:light-dark(#1b1d29,#eef0f7);--soft:light-dark(#5b6072,#a5aabd);--line:light-dark(#dcdfe8,#343746);--field:light-dark(#f3f4f8,#22242f);--act:light-dark(#2f3fae,#aab4ff);--on:light-dark(#fff,#15161c);--bad:light-dark(#b3202c,#ff9aa0);
+--d0:light-dark(#d5e5fa,#22354f);--d1:light-dark(#f7b9bb,#5c2a30);--d2:light-dark(#fbd6c4,#5a3828);--d3:light-dark(#fdf3b4,#514a1e);--d4:light-dark(#cdf3cd,#234a2b);--d5:light-dark(#dcd9fd,#373264);--day:var(--d0)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+main,.in{max-width:720px;margin:auto;padding:0 16px}
+header{background:var(--day);padding:calc(18px + env(safe-area-inset-top)) 0 0;transition:background .2s}
+h1{font-size:32px;line-height:1.1;margin:0 0 6px}h2{font-size:20px;margin:28px 0 10px}p{margin:0 0 12px}
+#alerts{margin:0;padding:0 0 16px;list-style:none;font-weight:600}
+.days{display:flex;gap:4px}
+.days button{flex:1;border:0;border-radius:12px 12px 0 0;min-height:46px;padding:0;font:600 17px/1 inherit;font-family:inherit;color:var(--ink);background:color-mix(in srgb,var(--c) 70%,var(--bg))}
+.days [aria-selected=true]{background:var(--bg)}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}:focus-visible{outline:3px solid var(--act);outline-offset:2px}
+.b{min-height:44px;padding:8px 18px;border:0;border-radius:12px;background:var(--act);color:var(--on);font-weight:600}
+.b.alt{background:var(--field);color:var(--ink)}
+.x{min-height:44px;min-width:44px;border:0;background:none;color:var(--bad)}.x.e{color:var(--act)}
+.cls{display:grid;grid-template-columns:64px 1fr;gap:14px;padding:16px 0;border-bottom:1px solid var(--line)}
+.cls time{font-weight:700;font-variant-numeric:tabular-nums}.cls time small{display:block;font-weight:400}
+.cls b{font-size:20px;line-height:1.25;display:block}small,.soft{color:var(--soft);font-size:14px}
+.cls.now{background:var(--day);margin:0 -16px;padding-inline:16px}.cls.now small{color:inherit}
+.cls.past{opacity:.5}
+table{width:100%;border-collapse:separate;border-spacing:3px;table-layout:fixed;margin-top:12px}
+th{font-size:14px;padding:4px 0}th:first-child{width:40px;font-variant-numeric:tabular-nums}
+th small{display:block;font-size:11px;font-weight:400}
+td{border-radius:8px;height:54px;padding:4px;text-align:center;font-size:13px;line-height:1.25;overflow-wrap:anywhere;background:var(--field)}
+td.on{background:var(--c);font-weight:600}td small{display:block;font-size:11px;font-weight:400;color:inherit}
+#v-admin form{margin-top:24px}
+form{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 8px}form>.w{grid-column:1/-1}
+label{display:block;font-size:14px;color:var(--soft)}
+input:not([type=checkbox]),select{display:block;width:100%;min-height:46px;margin-top:4px;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--field);color:var(--ink);font-size:16px;appearance:none;-webkit-appearance:none}
+.row{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);padding:8px 0}.row>div{flex:1}.row small{display:block}
+.left{font-weight:700;white-space:nowrap}
+nav{position:fixed;inset:auto 0 0;background:var(--bg);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav .in{display:flex}nav button{flex:1;min-height:56px;border:0;background:none;color:var(--soft);font-weight:600}nav [aria-current=page]{color:var(--act);box-shadow:inset 0 3px var(--act)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+a.b{display:flex;align-items:center;justify-content:center;text-decoration:none}a.x{display:grid;place-items:center;text-decoration:none}a.row{color:inherit;text-decoration:none;min-height:60px}#err{margin-top:16px;color:var(--bad)}
+</style>
+</head>
+<body>
+<header><div class="in"><h1 id="title">課表</h1><ul id="alerts"></ul><div class="days" id="days" role="tablist" aria-label="星期"></div></div></header>
+<main>
+  <p id="err" role="alert" hidden></p>
+  <section id="v-table"></section>
+  <section id="v-exam" hidden>
+    <h2>新增小考</h2>
+    <form id="f-quiz">
+      <label>科目<select id="q-course"></select></label>
+      <label>日期<input type="date" id="q-date" required></label>
+      <label class="w">範圍或備註<input id="q-note" maxlength="120" placeholder="例如第 3 章"></label>
+      <a class="b w" id="q-go" target="_blank" rel="noopener">到 GitHub 送出</a>
+    </form>
+    <p class="soft">會打開已填好的 GitHub 頁面，按綠色的送出按鈕就完成。內容是公開的。</p>
+    <h2>接下來的考試</h2><div id="upcoming"></div>
+  </section>
+  <section id="v-admin" hidden>
+    <form id="f-lock"><label class="w">後台密碼<input type="password" id="pw" autocomplete="current-password" required></label><button class="b w">進入後台</button></form>
+    <div id="admin" hidden>
+    <a class="row" id="a-data" target="_blank" rel="noopener"><div><b>修改課表資料</b><small>課程、教室、大考、放假日和節次時間</small></div></a>
+    <a class="row" id="a-test" target="_blank" rel="noopener"><div><b>傳送測試通知</b><small>打開後按 Run workflow</small></div></a>
+    <a class="row" id="a-quiz" target="_blank" rel="noopener"><div><b>所有小考</b><small>打開小考後按 Close issue 就會移除</small></div></a>
+    <p class="soft" style="margin-top:16px">要用專案主人的 GitHub 帳號登入才能修改。</p>
+    </div>
+  </section>
+</main>
+<nav aria-label="主選單"><div class="in"><button data-v="table">課表</button><button data-v="exam">考試</button><button data-v="admin">後台</button></div></nav>
+<script>
+{
+const $=i=>document.getElementById(i),W='一二三四五六日';
+const esc=s=>String(s).replace(/[&<>"']/g,c=>`&#${c.charCodeAt()};`);
+// 網址 https://帳號.github.io/專案/ 就能推出是哪個專案，複製這個專案的人不用改程式
+const owner=location.hostname.endsWith('.github.io')?location.hostname.split('.')[0]:'';
+const repo=owner?`${owner}/${location.pathname.split('/')[1]||location.hostname}`:'';
+const GH='https://github.com/'+repo,API='https://api.github.com/repos/'+repo;
+// 只用來避免隨手點進後台：網頁程式碼是公開的，真正的權限由 GitHub 帳號控管
+const ADMIN_PASSWORD='csie';
+let S,view='table',day=0;
+const parse=d=>new Date(d+'T00:00:00Z'),wd=d=>parse(d).getUTCDay()||7;
+const diff=(a,b)=>Math.round((parse(b)-parse(a))/864e5);
+const md=d=>`${+d.slice(5,7)}/${+d.slice(8)}（${W[wd(d)-1]}）`;
+const taipei=()=>new Date(Date.now()+288e5).toISOString();
+const fail=t=>{$('err').textContent=t;$('err').hidden=!t};
+
+function quiz(i){
+  if(i.pull_request||i.user.login.toLowerCase()!=owner.toLowerCase())return;
+  const f={};for(const m of(i.body||'').matchAll(/^(科目|日期|範圍)[：:][ \t]*(.*?)\s*$/gm))f[m[1]]=m[2];
+  if(f.科目&&/^\d{4}-\d\d-\d\d$/.test(f.日期)&&!isNaN(parse(f.日期)))return{course:f.科目,date:f.日期,note:f.範圍||'',n:+i.number};
+}
+async function load(){
+  const r=await fetch('data.json',{cache:'no-cache'});
+  if(!r.ok)throw 0;
+  const data=await r.json();
+  S={...data,quizzes:S?.quizzes||[]};fail('');render();
+  if(!repo)return;
+  try{
+    const q=await fetch(API+'/issues?state=open&per_page=100');
+    if(!q.ok)throw 0;
+    S.quizzes=(await q.json()).map(quiz).filter(Boolean);render();
+  }catch{fail('暫時讀不到小考，請稍後再開一次。')}
+}
+const refresh=()=>load().catch(()=>fail('讀不到課表，請檢查網路。如果剛改過 data.json，請確認格式正確。'));
+
+const holiday=d=>S.holidays.find(h=>h.date==d);
+const active=d=>S.terms.some(t=>t.use_timetable&&t.start<=d&&d<=t.end)&&!holiday(d);
+const per=n=>S.periods.find(p=>p.n==n)||{start:'',end:''};
+const ofDay=d=>S.courses.filter(c=>c.day==d).sort((a,b)=>a.start-b.start);
+const nums=c=>c.start==c.end?`第 ${c.start} 節`:`第 ${c.start}–${c.end} 節`;
+
+function render(){
+  S.today=taipei().slice(0,10);
+  document.querySelectorAll('nav button').forEach(b=>b.dataset.v==view?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
+  for(const v of['table','exam','admin'])$('v-'+v).hidden=v!=view;
+  $('days').hidden=view!='table';
+  $('title').textContent={table:md(S.today),exam:'考試',admin:'後台'}[view];
+  document.body.style.setProperty('--day',`var(--d${view=='table'&&day<6?day:0})`);
+  const al=[];
+  if(view=='table'){
+    if(holiday(S.today))al.push('今天放假：'+holiday(S.today).name);
+    else if(!active(S.today)||!ofDay(wd(S.today)).length)al.push('今天沒有課');
+    for(const q of S.quizzes){const n=diff(S.today,q.date);if(n==0||n==1)al.push(`${n?'明天':'今天'}小考：${q.course}${q.note?`（${q.note}）`:''}`)}
+    const e=S.exams.filter(e=>e.end>=S.today).sort((a,b)=>a.start<b.start?-1:1)[0];
+    if(e)al.push(e.start<=S.today?`${e.name}進行中`:`${e.name}還有 ${diff(S.today,e.start)} 天`);
+  }
+  $('alerts').innerHTML=al.map(a=>`<li>${esc(a)}</li>`).join('');
+  drawTable();drawExams();
+}
+function drawTable(){
+  const max=Math.max(5,...S.courses.map(c=>c.day));
+  $('days').innerHTML=Array.from({length:max+1},(_,i)=>`<button role="tab" data-d="${i}" aria-selected="${i==day}" style="--c:var(--d${i%6})">${i?W[i-1]:'表格'}</button>`).join('');
+  if(!day){
+    const ds=Array.from({length:max},(_,i)=>i+1);
+    $('v-table').innerHTML=`<table><thead><tr><th></th>${ds.map(d=>`<th>${W[d-1]}</th>`).join('')}</tr></thead><tbody>${S.periods.map(p=>`<tr><th>${p.n}<small>${p.start}</small></th>${ds.map(d=>{
+      const c=S.courses.find(c=>c.day==d&&c.start<=p.n&&p.n<=c.end);
+      if(!c)return'<td></td>';
+      return c.start==p.n?`<td class="on" rowspan="${c.end-c.start+1}" style="--c:var(--d${d%6})">${esc(c.name)}<small>${esc(c.room)}</small></td>`:'';
+    }).join('')}</tr>`).join('')}</tbody></table>`;return}
+  const list=ofDay(day),live=day==wd(S.today)&&active(S.today),t=taipei().slice(11,16);
+  let next=false;
+  $('v-table').innerHTML=list.map(c=>{
+    const a=per(c.start).start,b=per(c.end).end;let k='',tag='';
+    if(live){if(t>b)k='past';else if(t>=a){k='now';tag='，上課中'}else if(!next){next=true;tag='，下一堂'}}
+    return`<div class="cls ${k}"><time>${a}<small>${b}</small></time><div><b>${esc(c.name)}</b><small>${esc(c.room)}，${nums(c)}${tag}</small></div></div>`}).join('')||`<p style="margin-top:24px">週${W[day-1]}沒有課。</p>`;
+}
+
+function drawExams(){
+  const keep=$('q-course').value;
+  $('q-course').innerHTML=[...new Set(S.courses.map(c=>c.name)),'其他'].map(n=>`<option>${esc(n)}</option>`).join('');
+  if(keep)$('q-course').value=keep;
+  if(!$('q-date').value)$('q-date').value=S.today;
+  link();
+  const all=[...S.quizzes.map(q=>({...q,name:q.course+' 小考',start:q.date,end:q.date})),...S.exams].filter(e=>e.end>=S.today).sort((a,b)=>a.start<b.start?-1:1);
+  $('upcoming').innerHTML=all.map(e=>{const n=diff(S.today,e.start);
+    return`<div class="row"><div><b>${esc(e.name)}</b><small>${md(e.start)}${e.end>e.start?' 到 '+md(e.end):''}${e.note?'，'+esc(e.note):''}</small></div><span class="left">${n>0?`${n} 天後`:e.end>e.start?'進行中':'今天'}</span>${e.n?`<a class="x e" target="_blank" rel="noopener" href="${esc(GH)}/issues/${e.n}">打開</a>`:''}</div>`}).join('')||'<p>目前沒有考試。</p>';
+}
+function link(){
+  const c=$('q-course').value,d=$('q-date').value,n=$('q-note').value.trim();
+  if(!repo||!d)return $('q-go').removeAttribute('href');
+  $('q-go').href=GH+'/issues/new?title='+encodeURIComponent(`小考：${c} ${d}`)+'&body='+encodeURIComponent(`科目：${c}\n日期：${d}\n範圍：${n}`);
+}
+$('f-quiz').addEventListener('input',link);
+$('f-quiz').onsubmit=e=>{e.preventDefault();$('q-go').click()};
+if(repo){$('a-data').href=GH+'/edit/main/data.json';$('a-test').href=GH+'/actions/workflows/notify.yml';$('a-quiz').href=GH+'/issues'}
+
+const unlock=()=>{$('f-lock').hidden=true;$('admin').hidden=false};
+$('f-lock').onsubmit=e=>{e.preventDefault();const ok=$('pw').value==ADMIN_PASSWORD;$('pw').value='';fail(ok?'':'密碼不正確');if(ok){unlock();try{localStorage.admin='1'}catch{}}};
+try{if(localStorage.admin)unlock()}catch{}
+document.addEventListener('click',e=>{
+  const d=e.target.closest('button')?.dataset;if(!d||!S)return;
+  if(d.v){view=d.v;fail('');history.replaceState(null,'','#'+view);render();scrollTo(0,0)}
+  else if(d.d){day=+d.d;render()}
+});
+const route=()=>{const h=location.hash.slice(1);view=['exam','admin'].includes(h)?h:'table'};
+addEventListener('hashchange',()=>{route();if(S)render()});
+setInterval(()=>{if(S&&view=='table')render()},60000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+route();day=wd(taipei().slice(0,10));if(day>5)day=0;refresh();
+}
+</script>
+</body>
+</html>

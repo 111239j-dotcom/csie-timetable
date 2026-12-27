@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""每天早上 6 點的課表通知，由 GitHub Actions 執行。只用 Python 標準函式庫。
+
+  python3 notify.py                       排定今天早上 6 點的通知
+  python3 notify.py --test                立刻送出一則測試通知
+  python3 notify.py --preview 2027-02-22  只印出某天的內容
+"""
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+SEND_AT = dt.time(6, 0)      # 通知時間（台北）
+GIVE_UP = dt.time(12, 0)     # GitHub 延遲到中午以後就不補送
+COUNTDOWN_DAYS = 14          # 大考幾天前開始倒數
+TAIPEI = dt.timezone(dt.timedelta(hours=8))
+WEEKDAYS = "一二三四五六日"
+NTFY = os.environ.get("NTFY_SERVER", "https://ntfy.sh")
+REPO = os.environ.get("GITHUB_REPOSITORY", "")
+
+
+def request(url, data=None, token=None):
+    headers = {"User-Agent": "csie-timetable"}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(data).encode()
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, data, headers), timeout=30) as r:
+                return r.read().decode()
+        except urllib.error.HTTPError as e:
+            if attempt == 3 or (e.code != 429 and e.code < 500):
+                raise
+        except urllib.error.URLError:
+            if attempt == 3:
+                raise
+        time.sleep(float(os.environ.get("RETRY_SECONDS", "20")) * (attempt + 1))
+
+
+def github(path):
+    api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+    return json.loads(request(f"{api}/repos/{REPO}{path}", token=os.environ.get("GITHUB_TOKEN")))
+
+
+# ---------- 小考：專案主人開的 issue ----------
+def parse_quiz(issue):
+    if "pull_request" in issue:
+        return None
+    if issue["user"]["login"].lower() != REPO.split("/")[0].lower():
+        return None  # 專案是公開的，別人開的 issue 不算
+    field = dict(re.findall(r"^(科目|日期|範圍)[：:][ \t]*(.*?)\s*$", issue["body"] or "", re.M))
+    try:
+        day = dt.date.fromisoformat(field.get("日期", ""))
+    except ValueError:
+        return None
+    if not field.get("科目"):
+        return None
+    return {"course": field["科目"], "date": day.isoformat(), "note": field.get("範圍", "")}
+
+
+def quizzes():
+    issues = github("/issues?state=open&per_page=100")
+    return [q for q in map(parse_quiz, issues) if q]
+
+
+# ---------- 通知內容 ----------
+def merge_classes(courses, weekday):
+    """連續的同一門課合併成一段；第 4、5 節之間隔著午休，不合併。"""
+    out = []
+    for c in sorted((c for c in courses if c["day"] == weekday), key=lambda c: c["start"]):
+        prev = out[-1] if out else None
+        if (prev and prev["name"] == c["name"] and prev["room"] == c["room"]
+                and prev["end"] + 1 == c["start"] and c["start"] != 5):
+            prev["end"] = c["end"]
+        else:
+            out.append(dict(c))
+    return out
+
+
+def build_message(data, quiz_list, day):
+    """回傳 (標題, 內容, 是否值得通知)。"""
+    iso, tomorrow = day.isoformat(), (day + dt.timedelta(days=1)).isoformat()
+    periods = {p["n"]: p for p in data["periods"]}
+    holiday = next((h["name"] for h in data["holidays"] if h["date"] == iso), None)
+    in_term = any(t["use_timetable"] and t["start"] <= iso <= t["end"] for t in data["terms"])
+    classes = merge_classes(data["courses"], day.isoweekday()) if in_term and not holiday else []
+    lines = [f"{periods[c['start']]['start']}-{periods[c['end']]['end']} {c['name']} {c['room']}".strip()
+             for c in classes]
+    if not lines:
+        lines = [f"今天放假：{holiday}" if holiday else "今天沒有課"]
+
+    alerts, worth = [], bool(classes)
+    for label, when in (("今天", iso), ("明天", tomorrow)):
+        for q in quiz_list:
+            if q["date"] == when:
+                alerts.append(f"{label}小考：{q['course']}" + (f"（{q['note']}）" if q["note"] else ""))
+                worth = True
+    for e in sorted(data["exams"], key=lambda e: e["start"]):
+        left = (dt.date.fromisoformat(e["start"]) - day).days
+        if e["start"] <= iso <= e["end"]:
+            alerts.append(f"{e['name']}進行中，到 {e['end'][5:].replace('-', '/')}")
+            worth = True
+        elif 0 < left <= COUNTDOWN_DAYS:
+            alerts.append(f"{e['name']}還有 {left} 天")
+            worth = worth or left in (1, 3, 7, 14)
+
+    title = f"{day.month}/{day.day} 週{WEEKDAYS[day.weekday()]}："
+    title += f"{len(classes)} 門課" if classes else "沒有課"
+    body = "\n".join(lines + ([""] + alerts if alerts else []) + ["", "有新的小考嗎？點這裡新增。"])
+    return title, body, worth
+
+
+# ---------- 送出 ----------
+def send(title, body, at=None):
+    owner, name = REPO.split("/")
+    payload = {"topic": os.environ["NTFY_TOPIC"], "title": title, "message": body,
+               "tags": ["books"], "click": f"https://{owner.lower()}.github.io/{name}/#exam"}
+    if at:
+        payload["delay"] = str(int(at.timestamp()))
+    request(NTFY, payload, os.environ.get("NTFY_TOKEN"))
+
+
+def already_sent(title):
+    """同一天會執行兩次以防漏掉；ntfy 上已經有今天的通知就不再送。"""
+    url = f"{NTFY}/{os.environ['NTFY_TOPIC']}/json?poll=1&since=12h&scheduled=1"
+    rows = request(url, token=os.environ.get("NTFY_TOKEN")).splitlines()
+    day = title.split("：")[0] + "："
+    return any(json.loads(r).get("title", "").startswith(day) for r in rows if r.strip())
+
+
+def expiry_warning(now):
+    """公開專案 60 天沒有新的提交，GitHub 會停掉排程，所以提前提醒。"""
+    pushed = dt.datetime.fromisoformat(github("")["pushed_at"].replace("Z", "+00:00"))
+    idle = (now - pushed).days
+    if idle < 50:
+        return ""
+    return f"\n\nGitHub 排程約 {max(0, 60 - idle)} 天後會停止。到專案編輯 data.json 並儲存一次，就能延長。"
+
+
+def daily(data, now):
+    if now.time() >= GIVE_UP:
+        return "已經過了中午，不補送"
+    title, body, worth = build_message(data, quizzes(), now.date())
+    warning = expiry_warning(now)
+    if not worth and not warning:
+        return "今天沒課也沒考試，不送通知"
+    if already_sent(title):
+        return "今天的通知已經排好了"
+    at = dt.datetime.combine(now.date(), SEND_AT, TAIPEI)
+    # ntfy 的預約至少要 10 秒以後，快到 6 點或已經過了就直接送
+    send(title, body + warning, at if at - now > dt.timedelta(minutes=1) else None)
+    return "通知已送到 ntfy"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--test", action="store_true")
+    ap.add_argument("--preview", metavar="YYYY-MM-DD")
+    a = ap.parse_args()
+    data = json.loads((Path(__file__).parent / "data.json").read_text(encoding="utf-8"))
+    now = dt.datetime.now(TAIPEI)
+    if a.preview:
+        title, body, worth = build_message(data, [], dt.date.fromisoformat(a.preview))
+        print(title, body, "" if worth else "（這天不會通知）", sep="\n")
+        return
+    if not os.environ.get("NTFY_TOPIC"):
+        raise SystemExit("還沒設定 NTFY_TOPIC：到專案 Settings → Secrets and variables → Actions 新增")
+    if a.test:
+        title, body, _ = build_message(data, quizzes(), now.date())
+        send("測試｜" + title, body)
+        print("測試通知已送出")
+    else:
+        print(daily(data, now))
+
+
+if __name__ == "__main__":
+    main()
