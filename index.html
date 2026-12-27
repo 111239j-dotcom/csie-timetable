@@ -181,11 +181,13 @@ document.addEventListener('click',e=>{
   if(d.v){view=d.v;fail('');history.replaceState(null,'','#'+view);render();scrollTo(0,0)}
   else if(d.d){day=+d.d;render()}
 });
-const route=()=>{const h=location.hash.slice(1);view=['exam','admin'].includes(h)?h:'table'};
+const today=()=>wd(taipei().slice(0,10));
+// #today 直接看今天的課，#week 看整週，給 LINE 選單使用
+const route=()=>{const h=location.hash.slice(1);view=['exam','admin'].includes(h)?h:'table';if(h=='today')day=today();if(h=='week')day=0};
 addEventListener('hashchange',()=>{route();if(S)render()});
 setInterval(()=>{if(S&&view=='table')render()},60000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
-route();day=wd(taipei().slice(0,10));if(day>5)day=0;refresh();
+day=today()>5?0:today();route();refresh();
 }
 </script>
 </body>

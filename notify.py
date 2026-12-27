@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """每天早上 6 點的課表通知，由 GitHub Actions 執行。只用 Python 標準函式庫。
+有設定 LINE_TOKEN 就傳到 LINE，否則傳到 ntfy。
 
   python3 notify.py                       排定今天早上 6 點的通知
   python3 notify.py --test                立刻送出一則測試通知
@@ -13,6 +14,7 @@ import re
 import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 
 SEND_AT = dt.time(6, 0)      # 通知時間（台北）
@@ -20,12 +22,13 @@ GIVE_UP = dt.time(12, 0)     # GitHub 延遲到中午以後就不補送
 COUNTDOWN_DAYS = 14          # 大考幾天前開始倒數
 TAIPEI = dt.timezone(dt.timedelta(hours=8))
 WEEKDAYS = "一二三四五六日"
+LINE = os.environ.get("LINE_API", "https://api.line.me")
 NTFY = os.environ.get("NTFY_SERVER", "https://ntfy.sh")
 REPO = os.environ.get("GITHUB_REPOSITORY", "")
 
 
-def request(url, data=None, token=None):
-    headers = {"User-Agent": "csie-timetable"}
+def request(url, data=None, token=None, extra=None):
+    headers = {"User-Agent": "csie-timetable", **(extra or {})}
     if data is not None:
         headers["Content-Type"] = "application/json"
         data = json.dumps(data).encode()
@@ -118,10 +121,27 @@ def build_message(data, quiz_list, day):
 
 
 # ---------- 送出 ----------
-def send(title, body, at=None):
+def page_url():
     owner, name = REPO.split("/")
+    return f"https://{owner.lower()}.github.io/{name}/#exam"
+
+
+def send_line(title, body, key):
+    """傳給官方帳號的所有好友。同一個 key 重複送，LINE 會回 409 而不會再傳一次。"""
+    text = f"{title}\n\n{body}\n{page_url()}"
+    try:
+        request(f"{LINE}/v2/bot/message/broadcast", {"messages": [{"type": "text", "text": text}]},
+                os.environ["LINE_TOKEN"], {"X-Line-Retry-Key": str(key)})
+    except urllib.error.HTTPError as e:
+        if e.code != 409:
+            raise
+        return "今天的 LINE 通知已經傳過了"
+    return "通知已傳到 LINE"
+
+
+def send_ntfy(title, body, at=None):
     payload = {"topic": os.environ["NTFY_TOPIC"], "title": title, "message": body,
-               "tags": ["books"], "click": f"https://{owner.lower()}.github.io/{name}/#exam"}
+               "tags": ["books"], "click": page_url()}
     if at:
         payload["delay"] = str(int(at.timestamp()))
     request(NTFY, payload, os.environ.get("NTFY_TOKEN"))
@@ -151,11 +171,17 @@ def daily(data, now):
     warning = expiry_warning(now)
     if not worth and not warning:
         return "今天沒課也沒考試，不送通知"
+    at = dt.datetime.combine(now.date(), SEND_AT, TAIPEI)
+    if os.environ.get("LINE_TOKEN"):
+        # LINE 不能預約，所以等到 6 點，再讀一次最新的小考
+        time.sleep(max(0, (at - now).total_seconds()))
+        title, body, _ = build_message(data, quizzes(), now.date())
+        key = uuid.uuid5(uuid.NAMESPACE_URL, f"{REPO}/{now.date()}")
+        return send_line(title, body + warning, key)
     if already_sent(title):
         return "今天的通知已經排好了"
-    at = dt.datetime.combine(now.date(), SEND_AT, TAIPEI)
     # ntfy 的預約至少要 10 秒以後，快到 6 點或已經過了就直接送
-    send(title, body + warning, at if at - now > dt.timedelta(minutes=1) else None)
+    send_ntfy(title, body + warning, at if at - now > dt.timedelta(minutes=1) else None)
     return "通知已送到 ntfy"
 
 
@@ -170,12 +196,15 @@ def main():
         title, body, worth = build_message(data, [], dt.date.fromisoformat(a.preview))
         print(title, body, "" if worth else "（這天不會通知）", sep="\n")
         return
-    if not os.environ.get("NTFY_TOPIC"):
-        raise SystemExit("還沒設定 NTFY_TOPIC：到專案 Settings → Secrets and variables → Actions 新增")
+    if not (os.environ.get("LINE_TOKEN") or os.environ.get("NTFY_TOPIC")):
+        raise SystemExit("還沒設定 LINE_TOKEN 或 NTFY_TOPIC：到專案 Settings → Secrets and variables → Actions 新增")
     if a.test:
         title, body, _ = build_message(data, quizzes(), now.date())
-        send("測試｜" + title, body)
-        print("測試通知已送出")
+        if os.environ.get("LINE_TOKEN"):
+            print(send_line("測試｜" + title, body, uuid.uuid4()))
+        else:
+            send_ntfy("測試｜" + title, body)
+            print("測試通知已送到 ntfy")
     else:
         print(daily(data, now))
 
