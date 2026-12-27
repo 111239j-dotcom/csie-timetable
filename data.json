@@ -1,6 +1,6 @@
 {
   "terms": [
-    {"name": "115-1", "start": "2026-09-07", "end": "2027-01-08", "use_timetable": false},
+    {"name": "115-1", "start": "2026-09-07", "end": "2027-01-08", "use_timetable": true},
     {"name": "115-2", "start": "2027-02-22", "end": "2027-06-25", "use_timetable": true}
   ],
   "periods": [
