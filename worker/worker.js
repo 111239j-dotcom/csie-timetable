@@ -26,6 +26,7 @@ const termsLeft = (data, now) => data.terms.filter(t => t.end >= now && data.cou
 // 某一天可能會用到的科目：那學期的優先，沒有才列出其他學期
 function names(data, d) {
   const of = l => [...new Set(l.map(c => c.name))], own = of(data.courses.filter(c => c.term === termOf(data, d)?.name));
+  own.sort((a, b) => a.includes('課輔') - b.includes('課輔')); // 說「Linux」時先想到正課，不是課輔
   return own.length ? own : of(data.courses.filter(c => termsLeft(data, d).some(t => t.name === c.term)));
 }
 
@@ -36,10 +37,18 @@ function classes(data, term, weekday) {
     if (p && p.name === c.name && p.room === c.room && p.end + 1 === c.start && c.start !== 5) p.end = c.end;
     else out.push({ ...c });
   }
-  return out.map(c => `${at[c.start].start && at[c.end].end ? `${at[c.start].start}-${at[c.end].end} ` : ''}${c.name} ${c.room}（第${c.start === c.end ? c.start : c.start + '-' + c.end}節）`);
+  return out.map(c => `${at[c.start].start && at[c.end].end ? `${at[c.start].start}-${at[c.end].end} ` : ''}${c.name}${c.room && ' ' + c.room}（第${c.start === c.end ? c.start : c.start + '-' + c.end}節）`);
 }
 
+// 只上某一天的課，例如補課
+const extras = (data, ok) => (data.extras || []).filter(x => ok(x.date)).sort((a, b) => a.date + a.start < b.date + b.start ? -1 : 1);
+const extraText = x => `${x.start}-${x.end} ${x.name}${x.room && ' ' + x.room}（只有這天）`;
+
 function dayInfo(data, d) {
+  const { note, list } = regular(data, d), more = extras(data, x => x === d).map(extraText);
+  return more.length ? { note: '', list: [...(list.length ? list : [note]), ...more] } : { note, list };
+}
+function regular(data, d) {
   const holiday = data.holidays.find(h => h.date === d);
   if (holiday) return { note: `放假：${holiday.name}`, list: [] };
   const term = termOf(data, d);
@@ -198,7 +207,7 @@ export async function answer(env, e, now = today()) {
   if (near !== undefined) return say(dayText(data, items, plus(now, near), word));
   if (/^(課表|整週|這週|本週)$/.test(word)) {
     const t = termsLeft(data, now)[0];
-    return say(t ? `${t.name} 課表${t.start > now ? `（${md(t.start)} 開始）` : ''}\n\n${weekText(data, t.name)}` : '還沒有輸入課表。');
+    return say(t ? `${t.name} 課表${t.start > now ? `（${md(t.start)} 開始）` : ''}\n\n${weekText(data, t.name)}${extras(data, d => d >= now).map(x => `\n\n${md(x.date)}\n${extraText(x)}`).join('')}` : '還沒有輸入課表。');
   }
   if (/^(小考|功課|作業|考試|期中考|期末考|行事曆)$/.test(word)) return say(dueText(data, items, now));
   if (/^(說明|幫助|help|你好|嗨|hi)$/i.test(word)) return say(HELP);
