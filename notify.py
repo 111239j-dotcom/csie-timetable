@@ -94,10 +94,13 @@ def build_message(data, quiz_list, day):
     iso, tomorrow = day.isoformat(), (day + dt.timedelta(days=1)).isoformat()
     periods = {p["n"]: p for p in data["periods"]}
     holiday = next((h["name"] for h in data["holidays"] if h["date"] == iso), None)
-    in_term = any(t["use_timetable"] and t["start"] <= iso <= t["end"] for t in data["terms"])
-    classes = merge_classes(data["courses"], day.isoweekday()) if in_term and not holiday else []
-    lines = [f"{periods[c['start']]['start']}-{periods[c['end']]['end']} {c['name']} {c['room']}".strip()
-             for c in classes]
+    term = next((t["name"] for t in data["terms"] if t["start"] <= iso <= t["end"]), None)
+    courses = [c for c in data["courses"] if c["term"] == term]  # 每學期各用各的課表
+    classes = merge_classes(courses, day.isoweekday()) if not holiday else []
+    def when(c):  # 還沒填上課時間的節次，改寫第幾節
+        a, b = periods[c["start"]]["start"], periods[c["end"]]["end"]
+        return f"{a}-{b}" if a and b else f"第 {c['start']} 節" if c["start"] == c["end"] else f"第 {c['start']}-{c['end']} 節"
+    lines = [f"{when(c)} {c['name']} {c['room']}".strip() for c in classes]
     if not lines:
         lines = [f"今天放假：{holiday}" if holiday else "今天沒有課"]
 

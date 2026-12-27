@@ -22,6 +22,7 @@ h1{font-size:32px;line-height:1.1;margin:0 0 6px}h2{font-size:20px;margin:28px 0
 .days{display:flex;gap:4px}
 .days button{flex:1;border:0;border-radius:12px 12px 0 0;min-height:46px;padding:0;font:600 17px/1 inherit;font-family:inherit;color:var(--ink);background:color-mix(in srgb,var(--c) 70%,var(--bg))}
 .days [aria-selected=true]{background:var(--bg)}
+.terms{margin-top:14px}.terms button{border-radius:10px;min-height:44px;font-size:15px;background:var(--field);color:var(--soft)}.terms [aria-pressed=true]{background:var(--day);color:var(--ink)}
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer}:focus-visible{outline:3px solid var(--act);outline-offset:2px}
 .b{min-height:44px;padding:8px 18px;border:0;border-radius:12px;background:var(--act);color:var(--on);font-weight:600}
@@ -106,7 +107,7 @@ const repo=owner?`${owner}/${location.pathname.split('/')[1]||location.hostname}
 const GH='https://github.com/'+repo,API='https://api.github.com/repos/'+repo;
 // 只用來避免隨手點進後台：網頁程式碼是公開的，真正的權限由 GitHub 鑰匙控管，鑰匙絕對不能寫在這個檔案裡
 const ADMIN_PASSWORD='csie';
-let S,view='table',day=0,key='';
+let S,view='table',day=0,key='',pick=''; // pick：手動切換看哪一學期
 // 把這個數字加 1，所有裝置都會登出後台，鑰匙也會清掉
 const LOGIN_VERSION='2';
 try{
@@ -173,9 +174,14 @@ async function load(){
 const refresh=()=>load().catch(()=>fail('讀不到課表，請檢查網路。如果剛改過 data.json，請確認格式正確。'));
 
 const holiday=d=>S.holidays.find(h=>h.date==d);
-const active=d=>S.terms.some(t=>t.use_timetable&&t.start<=d&&d<=t.end)&&!holiday(d);
+const byStart=()=>[...S.terms].sort((a,b)=>a.start<b.start?-1:1);
+const termOf=d=>S.terms.find(t=>t.start<=d&&d<=t.end)?.name;
+// 平常顯示目前的學期，放假時顯示下一個學期
+const current=()=>(byStart().find(t=>t.end>=S.today)||byStart().at(-1))?.name;
+const shown=()=>S.terms.some(t=>t.name==pick)?pick:current();
+const active=d=>!!termOf(d)&&!holiday(d);
 const per=n=>S.periods.find(p=>p.n==n)||{start:'',end:''};
-const ofDay=d=>S.courses.filter(c=>c.day==d).sort((a,b)=>a.start-b.start);
+const ofDay=(d,t=shown())=>S.courses.filter(c=>c.term==t&&c.day==d).sort((a,b)=>a.start-b.start);
 const nums=c=>c.start==c.end?`第 ${c.start} 節`:`第 ${c.start}–${c.end} 節`;
 
 function render(){
@@ -188,7 +194,7 @@ function render(){
   const al=[];
   if(view=='table'){
     if(holiday(S.today))al.push('今天放假：'+holiday(S.today).name);
-    else if(!active(S.today)||!ofDay(wd(S.today)).length)al.push('今天沒有課');
+    else if(!active(S.today)||!ofDay(wd(S.today),termOf(S.today)).length)al.push('今天沒有課');
     for(const q of S.quizzes){const n=diff(S.today,q.date);if(n==0||n==1)al.push(`${n?'明天':'今天'}${q.hw?'要交':'小考'}：${q.course}${q.note?`（${q.note}）`:''}`)}
     const e=S.exams.filter(e=>e.end>=S.today).sort((a,b)=>a.start<b.start?-1:1)[0];
     if(e)al.push(e.start<=S.today?`${e.name}進行中`:`${e.name}還有 ${diff(S.today,e.start)} 天`);
@@ -197,26 +203,27 @@ function render(){
   drawTable();drawExams();drawAdmin();
 }
 function drawTable(){
-  const max=Math.max(5,...S.courses.map(c=>c.day));
+  const C=S.courses.filter(c=>c.term==shown()),max=Math.max(5,...C.map(c=>c.day)),rows=Math.max(9,...C.map(c=>c.end));
+  const pickTerm=S.terms.length>1?`<div class="days terms" aria-label="學期">${byStart().map(t=>`<button data-term="${esc(t.name)}" aria-pressed="${t.name==shown()}">${esc(t.name)}</button>`).join('')}</div>`:'';
   $('days').innerHTML=Array.from({length:max+1},(_,i)=>`<button role="tab" data-d="${i}" aria-selected="${i==day}" style="--c:var(--d${i%6})">${i?W[i-1]:'表格'}</button>`).join('');
   if(!day){
     const ds=Array.from({length:max},(_,i)=>i+1);
-    $('v-table').innerHTML=`<table><thead><tr><th></th>${ds.map(d=>`<th>${W[d-1]}</th>`).join('')}</tr></thead><tbody>${S.periods.map(p=>`<tr><th>${p.n}<small>${p.start}</small></th>${ds.map(d=>{
-      const c=S.courses.find(c=>c.day==d&&c.start<=p.n&&p.n<=c.end);
+    $('v-table').innerHTML=pickTerm+`<table><thead><tr><th></th>${ds.map(d=>`<th>${W[d-1]}</th>`).join('')}</tr></thead><tbody>${S.periods.filter(p=>p.n<=rows).map(p=>`<tr><th>${p.n}<small>${p.start}</small></th>${ds.map(d=>{
+      const c=C.find(c=>c.day==d&&c.start<=p.n&&p.n<=c.end);
       if(!c)return'<td></td>';
       return c.start==p.n?`<td class="on" rowspan="${c.end-c.start+1}" style="--c:var(--d${d%6})">${esc(c.name)}<small>${esc(c.room)}</small></td>`:'';
     }).join('')}</tr>`).join('')}</tbody></table>`;return}
-  const list=ofDay(day),live=day==wd(S.today)&&active(S.today),t=taipei().slice(11,16);
+  const list=ofDay(day),live=day==wd(S.today)&&active(S.today)&&shown()==termOf(S.today),t=taipei().slice(11,16);
   let next=false;
-  $('v-table').innerHTML=list.map(c=>{
+  $('v-table').innerHTML=pickTerm+(list.map(c=>{
     const a=per(c.start).start,b=per(c.end).end;let k='',tag='';
-    if(live){if(t>b)k='past';else if(t>=a){k='now';tag='，上課中'}else if(!next){next=true;tag='，下一堂'}}
-    return`<div class="cls ${k}"><time>${a}<small>${b}</small></time><div><b>${esc(c.name)}</b><small>${esc(c.room)}，${nums(c)}${tag}</small></div></div>`}).join('')||`<p style="margin-top:24px">週${W[day-1]}沒有課。</p>`;
+    if(live&&a&&b){if(t>b)k='past';else if(t>=a){k='now';tag='，上課中'}else if(!next){next=true;tag='，下一堂'}}
+    return`<div class="cls ${k}"><time>${a||`第${c.start}節`}<small>${b}</small></time><div><b>${esc(c.name)}</b><small>${esc(c.room)}，${nums(c)}${tag}</small></div></div>`}).join('')||`<p style="margin-top:24px">週${W[day-1]}沒有課。</p>`);
 }
 
 function drawExams(){
   const keep=$('q-course').value;
-  $('q-course').innerHTML=[...new Set(S.courses.map(c=>c.name)),'其他'].map(n=>`<option>${esc(n)}</option>`).join('');
+  $('q-course').innerHTML=[...new Set([...S.courses.filter(c=>c.term==current()),...S.courses.filter(c=>S.terms.some(t=>t.name==c.term&&t.start>S.today))].map(c=>c.name)),'其他'].map(n=>`<option>${esc(n)}</option>`).join('');
   if(keep)$('q-course').value=keep;
   if(!$('q-date').value)$('q-date').value=S.today;
   link();
@@ -255,12 +262,13 @@ $('f-quiz').onsubmit=async e=>{
 // ---------- 後台表單 ----------
 const DAYS=[...W].map((w,i)=>[i+1,'週'+w]);
 const KINDS={
-  courses:{title:'課程',sort:c=>c.day*100+c.start,text:c=>[c.name,`週${W[c.day-1]} ${nums(c)}${c.room?'，'+c.room:''}`],
-    fields:[['name','課名'],['room','教室'],['day','星期',()=>DAYS],['start','從第幾節',()=>S.periods.map(p=>[p.n,`第 ${p.n} 節 ${p.start}`])],['end','到第幾節',()=>S.periods.map(p=>[p.n,`第 ${p.n} 節 ${p.end}`])]],
-    check:(c,rest)=>{const h=rest.find(o=>o.day==c.day&&o.start<=c.end&&c.start<=o.end);return h&&`這個時間已經有「${h.name}」。`}},
+  courses:{title:'課程',sort:c=>`${c.term} ${c.day*100+c.start}`,text:c=>[c.name,`${c.term} 週${W[c.day-1]} ${nums(c)}${c.room?'，'+c.room:''}`],
+    fields:[['name','課名'],['term','學期',()=>byStart().map(t=>[t.name,t.name])],['room','教室'],['day','星期',()=>DAYS],['start','從第幾節',()=>S.periods.map(p=>[p.n,`第 ${p.n} 節 ${p.start}`])],['end','到第幾節',()=>S.periods.map(p=>[p.n,`第 ${p.n} 節 ${p.end}`])]],
+    check:(c,rest)=>{const h=rest.find(o=>o.term==c.term&&o.day==c.day&&o.start<=c.end&&c.start<=o.end);return h&&`這個時間已經有「${h.name}」。`}},
   exams:{title:'大考',sort:e=>e.start,text:e=>[e.name,`${md(e.start)}到 ${md(e.end)}`],fields:[['name','名稱'],['start','開始','date'],['end','結束','date']]},
   holidays:{title:'放假日',sort:h=>h.date,text:h=>[h.name,md(h.date)],fields:[['name','名稱'],['date','日期','date']],check:(h,rest)=>rest.some(o=>o.date==h.date)&&'這一天已經有放假日了。'},
-  terms:{title:'學期',sort:t=>t.start,text:t=>[t.name,`${md(t.start)}到 ${md(t.end)}${t.use_timetable?'，使用這份課表':''}`],fields:[['name','名稱'],['start','開始','date'],['end','結束','date'],['use_timetable','使用這份課表',()=>[[true,'是'],[false,'否']]]]},
+  terms:{title:'學期',sort:t=>t.start,text:t=>[t.name,`${md(t.start)}到 ${md(t.end)}`],fields:[['name','名稱'],['start','開始','date'],['end','結束','date']],
+    check:(t,rest)=>rest.some(o=>o.name==t.name)?'已經有同名的學期了。':rest.some(o=>o.start<=t.end&&t.start<=o.end)&&'日期和別的學期重疊了。'},
 };
 const same=(a,b)=>JSON.stringify(a)==JSON.stringify(b);
 let edit;
@@ -276,7 +284,7 @@ function openEdit(kind,old){
   $('d-title').textContent=(old?'修改':'新增')+K.title;
   document.querySelectorAll('#f-edit label').forEach(l=>l.remove());
   $('d-err').insertAdjacentHTML('beforebegin',K.fields.map(([f,label,t])=>{
-    const v=old?.[f]??'',need=f=='room'?'':'required';
+    const v=old?.[f]??(f=='term'?shown():''),need=f=='room'?'':'required';
     return typeof t=='function'?`<label>${label}<select name="${f}">${t().map(([x,n])=>`<option value="${x}"${x===v?' selected':''}>${esc(n)}</option>`).join('')}</select></label>`
       :`<label${t?'':' class="w"'}>${label}<input name="${f}" type="${t||'text'}" maxlength="60" value="${esc(v)}" ${need}></label>`}).join(''));
   $('d-err').textContent='';$('d-del').hidden=!old;$('d-del').textContent='刪除';
@@ -290,6 +298,11 @@ async function commit(b,next){
       if(i<0)throw Error('這筆資料剛在別的地方改過，請關掉後重新打開。');
       const why=next&&K.check?.(next,d[kind].filter((_,j)=>j!=i));
       if(why)throw Error(why);
+      if(kind=='terms'&&old){ // 學期改名時課程跟著改；還有課程就不能刪
+        const mine=d.courses.filter(c=>c.term==old.name);
+        if(!next&&mine.length)throw Error(`這學期還有 ${mine.length} 筆課程，請先刪除課程。`);
+        if(next)for(const c of mine)c.term=next.name;
+      }
       d[kind].splice(i,1,...next?[next]:[]);
       d[kind].sort((a,b)=>K.sort(a)<K.sort(b)?-1:1);
     }));
@@ -299,7 +312,7 @@ async function commit(b,next){
 $('f-edit').onsubmit=e=>{
   e.preventDefault();
   const next={...edit.old};
-  for(const[f,,t]of KINDS[edit.kind].fields){const v=e.target.elements[f].value;next[f]=typeof t=='function'?JSON.parse(v):v.trim()}
+  for(const[f,,t]of KINDS[edit.kind].fields){const v=e.target.elements[f].value;next[f]=typeof t=='function'&&f!='term'?+v:v.trim()}
   if(!next.name)return $('d-err').textContent='請填名稱。';
   if(next.end<next.start)return $('d-err').textContent='結束不能比開始早。';
   commit($('d-save'),next);
@@ -328,6 +341,7 @@ $('f-lock').onsubmit=e=>{e.preventDefault();const ok=$('pw').value==ADMIN_PASSWO
 try{if(localStorage.admin)unlock()}catch{}
 document.addEventListener('click',e=>{
   const b=e.target.closest('button'),d=b?.dataset;if(!d||!S)return;
+  if(d.term){pick=d.term;return render()}
   if(d.add)return openEdit(d.add);
   if(d.edit)return openEdit(d.edit,S[d.edit][d.i]);
   if(d.quiz){

@@ -1,7 +1,7 @@
 {
   "terms": [
-    {"name": "115-1", "start": "2026-09-07", "end": "2027-01-08", "use_timetable": true},
-    {"name": "115-2", "start": "2027-02-22", "end": "2027-06-25", "use_timetable": true}
+    {"name": "115-1", "start": "2026-09-07", "end": "2027-01-08"},
+    {"name": "115-2", "start": "2027-02-22", "end": "2027-06-25"}
   ],
   "periods": [
     {"n": 1, "start": "08:10", "end": "09:00"},
@@ -12,24 +12,42 @@
     {"n": 6, "start": "14:20", "end": "15:10"},
     {"n": 7, "start": "15:20", "end": "16:10"},
     {"n": 8, "start": "16:20", "end": "17:10"},
-    {"n": 9, "start": "17:20", "end": "18:10"}
+    {"n": 9, "start": "17:20", "end": "18:10"},
+    {"n": 10, "start": "", "end": ""}
   ],
   "courses": [
-    {"name": "線性代數", "room": "BGC0614", "day": 1, "start": 1, "end": 2},
-    {"name": "計算機網路概論", "room": "BRA0201", "day": 1, "start": 3, "end": 4},
-    {"name": "微積分(二)", "room": "ATB0403", "day": 1, "start": 6, "end": 6},
-    {"name": "線性代數", "room": "BGC0614", "day": 2, "start": 2, "end": 2},
-    {"name": "國文(二)", "room": "ATB0303", "day": 2, "start": 3, "end": 4},
-    {"name": "體育(二)", "room": "CPB0101", "day": 2, "start": 5, "end": 6},
-    {"name": "數位系統實習", "room": "BGC0513", "day": 2, "start": 7, "end": 9},
-    {"name": "數位系統導論", "room": "BGC0614", "day": 3, "start": 1, "end": 2},
-    {"name": "多媒體應用", "room": "BGC0513", "day": 3, "start": 3, "end": 4},
-    {"name": "英文(二)", "room": "ATD0302", "day": 3, "start": 5, "end": 6},
-    {"name": "微積分(二)", "room": "ATB0403", "day": 4, "start": 3, "end": 4},
-    {"name": "數位系統導論", "room": "BRA0102", "day": 4, "start": 6, "end": 6},
-    {"name": "程式語言", "room": "BGC0513", "day": 5, "start": 1, "end": 3},
-    {"name": "多媒體應用", "room": "BGC0513", "day": 5, "start": 4, "end": 4},
-    {"name": "計算機網路概論", "room": "BRA0201", "day": 5, "start": 5, "end": 5}
+    {"term": "115-1", "name": "微積分(一)", "room": "ATB0303", "day": 1, "start": 3, "end": 3},
+    {"term": "115-1", "name": "計算機程式設計", "room": "BGC0513", "day": 1, "start": 4, "end": 4},
+    {"term": "115-1", "name": "計算機概論", "room": "BRA0102", "day": 1, "start": 5, "end": 5},
+    {"term": "115-1", "name": "計算機程式設計", "room": "BGC0513", "day": 2, "start": 1, "end": 2},
+    {"term": "115-1", "name": "微積分(一)", "room": "ATB0303", "day": 2, "start": 3, "end": 4},
+    {"term": "115-1", "name": "體育(一)", "room": "CPB0101", "day": 2, "start": 5, "end": 6},
+    {"term": "115-1", "name": "網際網路應用", "room": "BGC0513", "day": 2, "start": 7, "end": 9},
+    {"term": "115-1", "name": "計算機概論深碗學習", "room": "BGC0513", "day": 2, "start": 10, "end": 10},
+    {"term": "115-1", "name": "計算機概論", "room": "BRA0102", "day": 3, "start": 1, "end": 2},
+    {"term": "115-1", "name": "國文(一)", "room": "ATA0201", "day": 3, "start": 3, "end": 4},
+    {"term": "115-1", "name": "英文(一)", "room": "ATD0302", "day": 3, "start": 5, "end": 6},
+    {"term": "115-1", "name": "通識教育講座", "room": "ASA0101", "day": 3, "start": 7, "end": 8},
+    {"term": "115-1", "name": "計算機程式設計實習", "room": "BGC0513", "day": 4, "start": 1, "end": 3},
+    {"term": "115-1", "name": "Linux實務", "room": "BGC0513", "day": 4, "start": 4, "end": 4},
+    {"term": "115-1", "name": "Linux實務", "room": "BGC0513", "day": 4, "start": 5, "end": 6},
+    {"term": "115-1", "name": "資訊工程導論", "room": "BGC0614", "day": 4, "start": 7, "end": 9},
+    {"term": "115-1", "name": "社會責任實踐教育(實踐)", "room": "ATB0204", "day": 5, "start": 7, "end": 8},
+    {"term": "115-2", "name": "線性代數", "room": "BGC0614", "day": 1, "start": 1, "end": 2},
+    {"term": "115-2", "name": "計算機網路概論", "room": "BRA0201", "day": 1, "start": 3, "end": 4},
+    {"term": "115-2", "name": "微積分(二)", "room": "ATB0403", "day": 1, "start": 6, "end": 6},
+    {"term": "115-2", "name": "線性代數", "room": "BGC0614", "day": 2, "start": 2, "end": 2},
+    {"term": "115-2", "name": "國文(二)", "room": "ATB0303", "day": 2, "start": 3, "end": 4},
+    {"term": "115-2", "name": "體育(二)", "room": "CPB0101", "day": 2, "start": 5, "end": 6},
+    {"term": "115-2", "name": "數位系統實習", "room": "BGC0513", "day": 2, "start": 7, "end": 9},
+    {"term": "115-2", "name": "數位系統導論", "room": "BGC0614", "day": 3, "start": 1, "end": 2},
+    {"term": "115-2", "name": "多媒體應用", "room": "BGC0513", "day": 3, "start": 3, "end": 4},
+    {"term": "115-2", "name": "英文(二)", "room": "ATD0302", "day": 3, "start": 5, "end": 6},
+    {"term": "115-2", "name": "微積分(二)", "room": "ATB0403", "day": 4, "start": 3, "end": 4},
+    {"term": "115-2", "name": "數位系統導論", "room": "BRA0102", "day": 4, "start": 6, "end": 6},
+    {"term": "115-2", "name": "程式語言", "room": "BGC0513", "day": 5, "start": 1, "end": 3},
+    {"term": "115-2", "name": "多媒體應用", "room": "BGC0513", "day": 5, "start": 4, "end": 4},
+    {"term": "115-2", "name": "計算機網路概論", "room": "BRA0201", "day": 5, "start": 5, "end": 5}
   ],
   "exams": [
     {"name": "115-1 期中考", "start": "2026-11-01", "end": "2026-11-07"},
