@@ -61,7 +61,7 @@ dialog{width:min(480px,calc(100vw - 24px));border:0;border-radius:18px;padding:2
   <section id="v-exam" hidden>
     <h2 id="q-title">新增小考</h2>
     <form id="f-quiz">
-      <label class="w">類型<select id="q-kind"><option value="quiz">小考</option><option value="hw">功課</option></select></label>
+      <label class="w">類型<select id="q-kind"><option value="quiz">小考</option><option>期中考</option><option>期末考</option><option value="hw">功課</option></select></label>
       <label>科目<select id="q-course"></select></label>
       <label><span id="q-dl">日期</span><input type="date" id="q-date" required></label>
       <label class="w"><span id="q-nl">範圍或備註</span><input id="q-note" maxlength="120" placeholder="例如第 3 章"></label>
@@ -123,9 +123,9 @@ const done=t=>{$('ok').textContent=t;$('ok').hidden=!t};
 
 function quiz(i){
   if(i.pull_request||i.user.login.toLowerCase()!=owner.toLowerCase())return;
-  const f={};for(const m of(i.body||'').matchAll(/^(科目|日期|範圍|繳交|內容)[：:][ \t]*(.*?)\s*$/gm))f[m[1]]=m[2];
+  const f={};for(const m of(i.body||'').matchAll(/^(科目|類型|日期|範圍|繳交|內容)[：:][ \t]*(.*?)\s*$/gm))f[m[1]]=m[2];
   const hw=!!f.繳交,date=f.繳交||f.日期;
-  if(f.科目&&/^\d{4}-\d\d-\d\d$/.test(date)&&!isNaN(parse(date)))return{course:f.科目,date,note:(hw?f.內容:f.範圍)||'',n:+i.number,hw};
+  if(f.科目&&/^\d{4}-\d\d-\d\d$/.test(date)&&!isNaN(parse(date)))return{course:f.科目,date,note:(hw?f.內容:f.範圍)||'',n:+i.number,hw,kind:hw?'功課':['期中考','期末考'].includes(f.類型)?f.類型:'小考'};
 }
 // ---------- 用這支手機的鑰匙讀寫 GitHub ----------
 async function api(path,method='GET',body){
@@ -199,7 +199,7 @@ function render(){
     if(holiday(S.today))al.push('今天放假：'+holiday(S.today).name);
     else if(!ex.length&&(!active(S.today)||!ofDay(wd(S.today),termOf(S.today)).length))al.push('今天沒有課');
     for(const x of ex)al.push(`今天 ${x.start} ${x.name}`);
-    for(const q of S.quizzes){const n=diff(S.today,q.date);if(n==0||n==1)al.push(`${n?'明天':'今天'}${q.hw?'要交':'小考'}：${q.course}${q.note?`（${q.note}）`:''}`)}
+    for(const q of S.quizzes){const n=diff(S.today,q.date);if(n==0||n==1)al.push(`${n?'明天':'今天'}${q.hw?'要交':q.kind}：${q.course}${q.note?`（${q.note}）`:''}`)}
     const e=S.exams.filter(e=>e.end>=S.today).sort((a,b)=>a.start<b.start?-1:1)[0];
     if(e)al.push(e.start<=S.today?`${e.name}進行中`:`${e.name}還有 ${diff(S.today,e.start)} 天`);
   }
@@ -233,14 +233,14 @@ function drawExams(){
   if(keep)$('q-course').value=keep;
   if(!$('q-date').value)$('q-date').value=S.today;
   link();
-  const all=[...S.quizzes.map(q=>({...q,name:q.course+(q.hw?' 功課':' 小考'),start:q.date,end:q.date})),...S.exams].filter(e=>e.hw||e.end>=S.today).sort((a,b)=>a.start<b.start?-1:1);
+  const all=[...S.quizzes.map(q=>({...q,name:q.course+' '+q.kind,start:q.date,end:q.date})),...S.exams].filter(e=>e.hw||e.end>=S.today).sort((a,b)=>a.start<b.start?-1:1);
   $('upcoming').innerHTML=all.map(e=>{const n=diff(S.today,e.start);
     return`<div class="row"><div><b>${esc(e.name)}</b><small>${md(e.start)}${e.end>e.start?' 到 '+md(e.end):''}${e.note?'，'+esc(e.note):''}</small></div><span class="left">${n>0?`${n} 天後`:e.end>e.start?'進行中':n?'逾期':e.hw?'今天交':'今天'}</span>${!e.n?'':key?`<button class="x" data-quiz="${e.n}">${e.hw?'完成':'移除'}</button>`:`<a class="x e" target="_blank" rel="noopener" href="${esc(GH)}/issues/${e.n}">打開</a>`}</div>`}).join('')||'<p>目前沒有考試或功課。</p>';
 }
 // 小考和功課都存成 GitHub issue，用不同的欄位名稱區分
 function entry(){
-  const hw=$('q-kind').value=='hw',c=$('q-course').value,d=$('q-date').value,n=$('q-note').value.trim(),t=hw?'功課':'小考';
-  return{t,c,d,title:`${t}：${c} ${d}`,body:hw?`科目：${c}\n繳交：${d}\n內容：${n}`:`科目：${c}\n日期：${d}\n範圍：${n}`};
+  const hw=$('q-kind').value=='hw',c=$('q-course').value,d=$('q-date').value,n=$('q-note').value.trim(),t=$('q-kind').selectedOptions[0].text;
+  return{t,c,d,title:`${t}：${c} ${d}`,body:hw?`科目：${c}\n繳交：${d}\n內容：${n}`:`科目：${c}\n${t=='小考'?'':`類型：${t}\n`}日期：${d}\n範圍：${n}`};
 }
 function link(){
   const{t,d,title,body}=entry(),hw=t=='功課';
