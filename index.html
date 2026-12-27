@@ -106,7 +106,12 @@ const GH='https://github.com/'+repo,API='https://api.github.com/repos/'+repo;
 // 只用來避免隨手點進後台：網頁程式碼是公開的，真正的權限由 GitHub 鑰匙控管，鑰匙絕對不能寫在這個檔案裡
 const ADMIN_PASSWORD='csie';
 let S,view='table',day=0,key='';
-try{key=localStorage.githubKey||''}catch{}
+// 把這個數字加 1，所有裝置都會登出後台，鑰匙也會清掉
+const LOGIN_VERSION='2';
+try{
+  if(localStorage.loginVersion!=LOGIN_VERSION){delete localStorage.admin;delete localStorage.githubKey;localStorage.loginVersion=LOGIN_VERSION}
+  key=localStorage.githubKey||'';
+}catch{}
 const parse=d=>new Date(d+'T00:00:00Z'),wd=d=>parse(d).getUTCDay()||7;
 const diff=(a,b)=>Math.round((parse(b)-parse(a))/864e5);
 const md=d=>`${+d.slice(5,7)}/${+d.slice(8)}（${W[wd(d)-1]}）`;

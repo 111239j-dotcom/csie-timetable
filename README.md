@@ -17,6 +17,7 @@
 - **小考和功課**：在「考試功課」頁填好後新增，前一天和當天早上會提醒。還沒設定鑰匙時，會改到 GitHub 送出。只有專案主人開的 issue 才算。關閉 issue 就會移除。
 - **修改課表**：在「後台」照步驟貼一次 GitHub 鑰匙（fine-grained token，只選這個專案，Contents 和 Issues 設為 Read and write），之後就能直接用表單修改。鑰匙只存在該瀏覽器的 localStorage，絕對不要寫進檔案。
 - **直接編輯 `data.json`**：`day` 是星期（1–7），`start`、`end` 是節次。
+- **登出所有裝置**：把 `index.html` 的 `LOGIN_VERSION` 加 1。遺失裝置時，還要到 GitHub 刪除鑰匙。
 - **後台密碼**：在 `index.html` 的 `ADMIN_PASSWORD`。網頁程式碼是公開的，它只能避免隨手點進去；修改資料的權限由 GitHub 鑰匙控管。
 
 ## 通知
