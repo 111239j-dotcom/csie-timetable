@@ -1,9 +1,9 @@
 name: 每日課表通知
 
 on:
-  schedule: # UTC 時間。台北 01:17 執行，03:47 再補一次，由 ntfy 在 06:00 送達
-    - cron: "17 17 * * *"
-    - cron: "47 19 * * *"
+  schedule: # UTC 時間。GitHub 常會延遲，所以台北 03:17 和 04:47 各執行一次，等到 06:00 才傳
+    - cron: "17 19 * * *"
+    - cron: "47 20 * * *"
   workflow_dispatch: # 手動按 Run workflow 會立刻傳一則測試通知
 
 permissions:
@@ -13,11 +13,12 @@ permissions:
 jobs:
   notify:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 200
     steps:
       - uses: actions/checkout@v5
       - run: python3 notify.py ${{ github.event_name == 'workflow_dispatch' && '--test' || '' }}
         env:
+          LINE_TOKEN: ${{ secrets.LINE_TOKEN }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
