@@ -319,7 +319,7 @@ $('f-key').onsubmit=async e=>{
 };
 $('b-forget').onclick=()=>{key='';try{delete localStorage.githubKey}catch{}render();fail('');done('已移除這支手機的鑰匙。');scrollTo(0,0)};
 if(repo){$('a-data').href=GH+'/edit/main/data.json';$('a-test').href=GH+'/actions/workflows/notify.yml';$('k-repo').textContent=repo.split('/')[1];
-  $('a-key').href='https://github.com/settings/personal-access-tokens/new?'+new URLSearchParams({name:'課表後台',target_name:owner,expires_in:'366',contents:'write',issues:'write'})}
+  $('a-key').href='https://github.com/settings/personal-access-tokens/new?'+new URLSearchParams({name:'課表後台',target_name:owner,expires_in:'365',contents:'write',issues:'write'})}
 
 const unlock=()=>{$('f-lock').hidden=true;$('admin').hidden=false};
 $('f-lock').onsubmit=e=>{e.preventDefault();const ok=$('pw').value==ADMIN_PASSWORD;$('pw').value='';fail(ok?'':'密碼不正確');if(ok){unlock();try{localStorage.admin='1'}catch{}}};
