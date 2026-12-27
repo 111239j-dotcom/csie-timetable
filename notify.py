@@ -4,6 +4,7 @@
 
   python3 notify.py                       排定今天早上 6 點的通知
   python3 notify.py --test                立刻送出一則測試通知
+  python3 notify.py --added               剛新增小考或功課，送出確認
   python3 notify.py --preview 2027-02-22  只印出某天的內容
 """
 import argparse
@@ -136,7 +137,7 @@ def send_line(title, body, key):
     except urllib.error.HTTPError as e:
         if e.code != 409:
             raise
-        return "今天的 LINE 通知已經傳過了"
+        return "這則 LINE 通知已經傳過了"
     return "通知已傳到 LINE"
 
 
@@ -186,9 +187,32 @@ def daily(data, now):
     return "通知已送到 ntfy"
 
 
+def added(issue, now):
+    """新增小考或功課後的確認訊息。"""
+    q = parse_quiz(issue)
+    if not q:
+        return "不是小考或功課，不送確認"
+    day = dt.date.fromisoformat(q["date"])
+    kind, when, what = ("功課", "繳交", "內容") if q["hw"] else ("小考", "日期", "範圍")
+    lines = [f"科目：{q['course']}", f"{when}：{day.month}/{day.day}（{WEEKDAYS[day.weekday()]}）"]
+    if q["note"]:
+        lines.append(f"{what}：{q['note']}")
+    remind = [d for d in (day - dt.timedelta(days=1), day) if dt.datetime.combine(d, SEND_AT, TAIPEI) > now]
+    if remind:
+        lines += ["", "提醒：" + "、".join(f"{d.month}/{d.day}" for d in remind) + " 早上 6 點"]
+    else:
+        lines += ["", "提醒時間已經過了，不會再提醒。日期填錯的話，請移除後重新新增。"]
+    title, body = f"已新增{kind}", "\n".join(lines)
+    if os.environ.get("LINE_TOKEN"):
+        return send_line(title, body, uuid.uuid5(uuid.NAMESPACE_URL, f"{REPO}/issues/{issue['number']}"))
+    send_ntfy(title, body)
+    return "確認已送到 ntfy"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--test", action="store_true")
+    ap.add_argument("--added", action="store_true")
     ap.add_argument("--preview", metavar="YYYY-MM-DD")
     a = ap.parse_args()
     data = json.loads((Path(__file__).parent / "data.json").read_text(encoding="utf-8"))
@@ -199,7 +223,10 @@ def main():
         return
     if not (os.environ.get("LINE_TOKEN") or os.environ.get("NTFY_TOPIC")):
         raise SystemExit("還沒設定 LINE_TOKEN 或 NTFY_TOPIC：到專案 Settings → Secrets and variables → Actions 新增")
-    if a.test:
+    if a.added:
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+        print(added(event["issue"], now))
+    elif a.test:
         title, body, _ = build_message(data, quizzes(), now.date())
         if os.environ.get("LINE_TOKEN"):
             print(send_line("測試｜" + title, body, uuid.uuid4()))
