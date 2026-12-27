@@ -101,10 +101,12 @@ def build_message(data, quiz_list, day):
         a, b = periods[c["start"]]["start"], periods[c["end"]]["end"]
         return f"{a}-{b}" if a and b else f"第 {c['start']} 節" if c["start"] == c["end"] else f"第 {c['start']}-{c['end']} 節"
     lines = [f"{when(c)} {c['name']} {c['room']}".strip() for c in classes]
+    extras = sorted((x for x in data.get("extras", []) if x["date"] == iso), key=lambda x: x["start"])  # 只上這一天的課
+    lines += [f"{x['start']}-{x['end']} {x['name']} {x['room']}".strip() for x in extras]
     if not lines:
         lines = [f"今天放假：{holiday}" if holiday else "今天沒有課"]
 
-    alerts, worth = [], bool(classes)
+    alerts, worth = [], bool(classes or extras)
     for label, when in (("今天", iso), ("明天", tomorrow)):
         for q in quiz_list:
             if q["date"] == when:
@@ -120,7 +122,8 @@ def build_message(data, quiz_list, day):
             worth = worth or left in (1, 3, 7, 14)
 
     title = f"{day.month}/{day.day} 週{WEEKDAYS[day.weekday()]}："
-    title += f"{len(classes)} 門課" if classes else "沒有課"
+    count = len(classes) + len(extras)
+    title += f"{count} 門課" if count else "沒有課"
     body = "\n".join(lines + ([""] + alerts if alerts else []) + ["", "有新的小考或功課嗎？點這裡新增。"])
     return title, body, worth
 

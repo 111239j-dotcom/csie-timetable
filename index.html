@@ -165,7 +165,7 @@ async function load(){
     if(!r.ok)throw 0;
     data=await r.json();
   }
-  S={...data,quizzes:S?.quizzes||[]};fail(bad);render();
+  S={extras:[],...data,quizzes:S?.quizzes||[]};fail(bad);render();
   if(!repo||bad)return;
   try{
     S.quizzes=(await api('/issues?state=open&per_page=100')).map(quiz).filter(Boolean);render();
@@ -182,6 +182,8 @@ const shown=()=>S.terms.some(t=>t.name==pick)?pick:current();
 const active=d=>!!termOf(d)&&!holiday(d);
 const per=n=>S.periods.find(p=>p.n==n)||{start:'',end:''};
 const ofDay=(d,t=shown())=>S.courses.filter(c=>c.term==t&&c.day==d).sort((a,b)=>a.start-b.start);
+// 只上某一天的課，例如補課
+const extras=ok=>S.extras.filter(x=>ok(x.date)).sort((a,b)=>a.date+a.start<b.date+b.start?-1:1);
 const nums=c=>c.start==c.end?`第 ${c.start} 節`:`第 ${c.start}–${c.end} 節`;
 
 function render(){
@@ -193,8 +195,10 @@ function render(){
   document.body.style.setProperty('--day',`var(--d${view=='table'&&day<6?day:0})`);
   const al=[];
   if(view=='table'){
+    const ex=extras(d=>d==S.today);
     if(holiday(S.today))al.push('今天放假：'+holiday(S.today).name);
-    else if(!active(S.today)||!ofDay(wd(S.today),termOf(S.today)).length)al.push('今天沒有課');
+    else if(!ex.length&&(!active(S.today)||!ofDay(wd(S.today),termOf(S.today)).length))al.push('今天沒有課');
+    for(const x of ex)al.push(`今天 ${x.start} ${x.name}`);
     for(const q of S.quizzes){const n=diff(S.today,q.date);if(n==0||n==1)al.push(`${n?'明天':'今天'}${q.hw?'要交':'小考'}：${q.course}${q.note?`（${q.note}）`:''}`)}
     const e=S.exams.filter(e=>e.end>=S.today).sort((a,b)=>a.start<b.start?-1:1)[0];
     if(e)al.push(e.start<=S.today?`${e.name}進行中`:`${e.name}還有 ${diff(S.today,e.start)} 天`);
@@ -202,6 +206,7 @@ function render(){
   $('alerts').innerHTML=al.map(a=>`<li>${esc(a)}</li>`).join('');
   drawTable();drawExams();drawAdmin();
 }
+const once=l=>l.length?'<h2>單次課程</h2>'+l.map(x=>`<div class="cls"><time>${x.start}<small>${x.end}</small></time><div><b>${esc(x.name)}</b><small>${md(x.date)}${x.room?'，'+esc(x.room):''}</small></div></div>`).join(''):'';
 function drawTable(){
   const C=S.courses.filter(c=>c.term==shown()),max=Math.max(5,...C.map(c=>c.day)),rows=Math.max(9,...C.map(c=>c.end));
   const pickTerm=S.terms.length>1?`<div class="days terms" aria-label="學期">${byStart().map(t=>`<button data-term="${esc(t.name)}" aria-pressed="${t.name==shown()}">${esc(t.name)}</button>`).join('')}</div>`:'';
@@ -212,13 +217,14 @@ function drawTable(){
       const c=C.find(c=>c.day==d&&c.start<=p.n&&p.n<=c.end);
       if(!c)return'<td></td>';
       return c.start==p.n?`<td class="on" rowspan="${c.end-c.start+1}" style="--c:var(--d${d%6})">${esc(c.name)}<small>${esc(c.room)}</small></td>`:'';
-    }).join('')}</tr>`).join('')}</tbody></table>`;return}
+    }).join('')}</tr>`).join('')}</tbody></table>`+once(extras(d=>d>=S.today));return}
   const list=ofDay(day),live=day==wd(S.today)&&active(S.today)&&shown()==termOf(S.today),t=taipei().slice(11,16);
   let next=false;
+  const more=extras(d=>d>=S.today&&wd(d)==day);
   $('v-table').innerHTML=pickTerm+(list.map(c=>{
     const a=per(c.start).start,b=per(c.end).end;let k='',tag='';
     if(live&&a&&b){if(t>b)k='past';else if(t>=a){k='now';tag='，上課中'}else if(!next){next=true;tag='，下一堂'}}
-    return`<div class="cls ${k}"><time>${a||`第${c.start}節`}<small>${b}</small></time><div><b>${esc(c.name)}</b><small>${esc(c.room)}，${nums(c)}${tag}</small></div></div>`}).join('')||`<p style="margin-top:24px">週${W[day-1]}沒有課。</p>`);
+    return`<div class="cls ${k}"><time>${a||`第${c.start}節`}<small>${b}</small></time><div><b>${esc(c.name)}</b><small>${c.room?esc(c.room)+'，':''}${nums(c)}${tag}</small></div></div>`}).join('')||`<p style="margin-top:24px">週${W[day-1]}沒有課。</p>`)+once(more);
 }
 
 function drawExams(){
@@ -265,6 +271,7 @@ const KINDS={
   courses:{title:'課程',sort:c=>`${c.term} ${c.day*100+c.start}`,text:c=>[c.name,`${c.term} 週${W[c.day-1]} ${nums(c)}${c.room?'，'+c.room:''}`],
     fields:[['name','課名'],['term','學期',()=>byStart().map(t=>[t.name,t.name])],['room','教室'],['day','星期',()=>DAYS],['start','從第幾節',()=>S.periods.map(p=>[p.n,`第 ${p.n} 節 ${p.start}`])],['end','到第幾節',()=>S.periods.map(p=>[p.n,`第 ${p.n} 節 ${p.end}`])]],
     check:(c,rest)=>{const h=rest.find(o=>o.term==c.term&&o.day==c.day&&o.start<=c.end&&c.start<=o.end);return h&&`這個時間已經有「${h.name}」。`}},
+  extras:{title:'單次課程',sort:x=>x.date+x.start,text:x=>[x.name,`${md(x.date)} ${x.start}-${x.end}${x.room?'，'+x.room:''}`],fields:[['name','課名'],['room','教室'],['date','日期','date'],['start','開始','time'],['end','結束','time']]},
   exams:{title:'大考',sort:e=>e.start,text:e=>[e.name,`${md(e.start)}到 ${md(e.end)}`],fields:[['name','名稱'],['start','開始','date'],['end','結束','date']]},
   holidays:{title:'放假日',sort:h=>h.date,text:h=>[h.name,md(h.date)],fields:[['name','名稱'],['date','日期','date']],check:(h,rest)=>rest.some(o=>o.date==h.date)&&'這一天已經有放假日了。'},
   terms:{title:'學期',sort:t=>t.start,text:t=>[t.name,`${md(t.start)}到 ${md(t.end)}`],fields:[['name','名稱'],['start','開始','date'],['end','結束','date']],
