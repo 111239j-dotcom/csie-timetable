@@ -89,6 +89,7 @@ dialog{width:min(480px,calc(100vw - 24px));border:0;border-radius:18px;padding:2
     <button class="row" id="b-renew" hidden><div><b>延長每日通知</b><small>GitHub 會停掉 60 天沒更新的專案，按一下就重新計算</small></div></button>
     <a class="row" id="a-test" target="_blank" rel="noopener"><div><b>傳送測試通知</b><small>要登入 GitHub，打開後按 Run workflow</small></div></a>
     <a class="row" id="a-data" target="_blank" rel="noopener"><div><b>直接編輯資料檔</b><small>要登入 GitHub，可修改節次時間</small></div></a>
+    <button class="row" id="b-logout"><div><b>登出後台</b><small>下次要重新輸入密碼，鑰匙會留在這支手機</small></div></button>
     <button class="row" id="b-forget" hidden><div><b>移除這支手機的鑰匙</b><small>移除後要重新貼上才能修改</small></div></button>
     </div>
   </section>
@@ -321,8 +322,9 @@ $('b-forget').onclick=()=>{key='';try{delete localStorage.githubKey}catch{}rende
 if(repo){$('a-data').href=GH+'/edit/main/data.json';$('a-test').href=GH+'/actions/workflows/notify.yml';$('k-repo').textContent=repo.split('/')[1];
   $('a-key').href='https://github.com/settings/personal-access-tokens/new?'+new URLSearchParams({name:'課表後台',target_name:owner,expires_in:'365',contents:'write',issues:'write'})}
 
-const unlock=()=>{$('f-lock').hidden=true;$('admin').hidden=false};
-$('f-lock').onsubmit=e=>{e.preventDefault();const ok=$('pw').value==ADMIN_PASSWORD;$('pw').value='';fail(ok?'':'密碼不正確');if(ok){unlock();try{localStorage.admin='1'}catch{}}};
+const unlock=(on=true)=>{$('f-lock').hidden=on;$('admin').hidden=!on};
+$('b-logout').onclick=()=>{try{delete localStorage.admin}catch{}unlock(false);fail('');done('已登出後台。');scrollTo(0,0)};
+$('f-lock').onsubmit=e=>{e.preventDefault();const ok=$('pw').value==ADMIN_PASSWORD;$('pw').value='';done('');fail(ok?'':'密碼不正確');if(ok){unlock();try{localStorage.admin='1'}catch{}}};
 try{if(localStorage.admin)unlock()}catch{}
 document.addEventListener('click',e=>{
   const b=e.target.closest('button'),d=b?.dataset;if(!d||!S)return;
