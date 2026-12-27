@@ -46,13 +46,16 @@ input:not([type=checkbox]),select{display:block;width:100%;min-height:46px;margi
 nav{position:fixed;inset:auto 0 0;background:var(--bg);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
 nav .in{display:flex}nav button{flex:1;min-height:56px;border:0;background:none;color:var(--soft);font-weight:600}nav [aria-current=page]{color:var(--act);box-shadow:inset 0 3px var(--act)}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
-a.b{display:flex;align-items:center;justify-content:center;text-decoration:none}a.x{display:grid;place-items:center;text-decoration:none}a.row{color:inherit;text-decoration:none;min-height:60px}#err{margin-top:16px;color:var(--bad)}
+a.b{display:flex;align-items:center;justify-content:center;text-decoration:none}a.x{display:grid;place-items:center;text-decoration:none}a.row,button.row{color:inherit;text-decoration:none;min-height:60px;width:100%}button.row{border-width:0 0 1px;background:none;text-align:left}#setup a{color:var(--act)}#err,#ok{margin-top:16px;color:var(--bad)}#ok{color:var(--act);font-weight:600}
+.top{display:flex;align-items:center;justify-content:space-between;margin-top:28px}.top h2{margin:0}ol{padding-left:22px;margin:0 0 12px}li{margin-bottom:6px}
+dialog{width:min(480px,calc(100vw - 24px));border:0;border-radius:18px;padding:20px;background:var(--bg);color:var(--ink)}dialog::backdrop{background:#0008}dialog h2{margin-top:0}dialog form{margin:0}#d-err{color:var(--bad);margin:0}button:disabled{opacity:.5}
+.danger{background:none;color:var(--bad)}
 </style>
 </head>
 <body>
 <header><div class="in"><h1 id="title">課表</h1><ul id="alerts"></ul><div class="days" id="days" role="tablist" aria-label="星期"></div></div></header>
 <main>
-  <p id="err" role="alert" hidden></p>
+  <p id="err" role="alert" hidden></p><p id="ok" role="status" hidden></p>
   <section id="v-table"></section>
   <section id="v-exam" hidden>
     <h2>新增小考</h2>
@@ -61,20 +64,35 @@ a.b{display:flex;align-items:center;justify-content:center;text-decoration:none}
       <label>日期<input type="date" id="q-date" required></label>
       <label class="w">範圍或備註<input id="q-note" maxlength="120" placeholder="例如第 3 章"></label>
       <a class="b w" id="q-go" target="_blank" rel="noopener">到 GitHub 送出</a>
+      <button class="b w" id="q-save" hidden>新增小考</button>
     </form>
-    <p class="soft">會打開已填好的 GitHub 頁面，按綠色的送出按鈕就完成。內容是公開的。</p>
+    <p class="soft" id="q-help">會打開已填好的 GitHub 頁面，按綠色的送出按鈕就完成。內容是公開的。</p>
     <h2>接下來的考試</h2><div id="upcoming"></div>
   </section>
   <section id="v-admin" hidden>
     <form id="f-lock"><label class="w">後台密碼<input type="password" id="pw" autocomplete="current-password" required></label><button class="b w">進入後台</button></form>
     <div id="admin" hidden>
-    <a class="row" id="a-data" target="_blank" rel="noopener"><div><b>修改課表資料</b><small>課程、教室、大考、放假日和節次時間</small></div></a>
-    <a class="row" id="a-test" target="_blank" rel="noopener"><div><b>傳送測試通知</b><small>打開後按 Run workflow</small></div></a>
-    <a class="row" id="a-quiz" target="_blank" rel="noopener"><div><b>所有小考</b><small>打開小考後按 Close issue 就會移除</small></div></a>
-    <p class="soft" style="margin-top:16px">要用專案主人的 GitHub 帳號登入才能修改。</p>
+    <div id="setup">
+      <h2>連結 GitHub（只要設定一次）</h2>
+      <ol>
+        <li><a id="a-key" target="_blank" rel="noopener">打開 GitHub 建立鑰匙</a>，名稱和權限會自動填好。</li>
+        <li>在 Repository access 選 <b>Only select repositories</b>，再選 <b id="k-repo"></b>。</li>
+        <li>確認 Permissions 裡的 Contents 和 Issues 都是 <b>Read and write</b>。</li>
+        <li>按最下面的 Generate token，複製那串文字，貼到這裡。</li>
+      </ol>
+      <form id="f-key"><label class="w">鑰匙<input type="password" id="key" autocomplete="off" required></label><button class="b w">儲存鑰匙</button></form>
+      <p class="soft">鑰匙等同密碼，只會存在這支手機的這個瀏覽器裡，不要傳給別人。</p>
+    </div>
+    <div id="lists" hidden></div>
+    <h2>其他</h2>
+    <button class="row" id="b-renew" hidden><div><b>延長每日通知</b><small>GitHub 會停掉 60 天沒更新的專案，按一下就重新計算</small></div></button>
+    <a class="row" id="a-test" target="_blank" rel="noopener"><div><b>傳送測試通知</b><small>要登入 GitHub，打開後按 Run workflow</small></div></a>
+    <a class="row" id="a-data" target="_blank" rel="noopener"><div><b>直接編輯資料檔</b><small>要登入 GitHub，可修改節次時間</small></div></a>
+    <button class="row" id="b-forget" hidden><div><b>移除這支手機的鑰匙</b><small>移除後要重新貼上才能修改</small></div></button>
     </div>
   </section>
 </main>
+<dialog id="dlg" aria-labelledby="d-title"><form id="f-edit"><h2 class="w" id="d-title"></h2><div class="w" id="d-err" role="alert"></div><button class="b w" id="d-save">儲存</button><button type="button" class="b alt" id="d-cancel">取消</button><button type="button" class="b danger" id="d-del">刪除</button></form></dialog>
 <nav aria-label="主選單"><div class="in"><button data-v="table">課表</button><button data-v="exam">考試</button><button data-v="admin">後台</button></div></nav>
 <script>
 {
@@ -84,30 +102,64 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>`&#${c.charCodeAt()};`);
 const owner=location.hostname.endsWith('.github.io')?location.hostname.split('.')[0]:'';
 const repo=owner?`${owner}/${location.pathname.split('/')[1]||location.hostname}`:'';
 const GH='https://github.com/'+repo,API='https://api.github.com/repos/'+repo;
-// 只用來避免隨手點進後台：網頁程式碼是公開的，真正的權限由 GitHub 帳號控管
+// 只用來避免隨手點進後台：網頁程式碼是公開的，真正的權限由 GitHub 鑰匙控管，鑰匙絕對不能寫在這個檔案裡
 const ADMIN_PASSWORD='csie';
-let S,view='table',day=0;
+let S,view='table',day=0,key='';
+try{key=localStorage.githubKey||''}catch{}
 const parse=d=>new Date(d+'T00:00:00Z'),wd=d=>parse(d).getUTCDay()||7;
 const diff=(a,b)=>Math.round((parse(b)-parse(a))/864e5);
 const md=d=>`${+d.slice(5,7)}/${+d.slice(8)}（${W[wd(d)-1]}）`;
 const taipei=()=>new Date(Date.now()+288e5).toISOString();
-const fail=t=>{$('err').textContent=t;$('err').hidden=!t};
+const fail=t=>{$('err').textContent=t;$('err').hidden=!t;if(t)done('')};
+const done=t=>{$('ok').textContent=t;$('ok').hidden=!t};
 
 function quiz(i){
   if(i.pull_request||i.user.login.toLowerCase()!=owner.toLowerCase())return;
   const f={};for(const m of(i.body||'').matchAll(/^(科目|日期|範圍)[：:][ \t]*(.*?)\s*$/gm))f[m[1]]=m[2];
   if(f.科目&&/^\d{4}-\d\d-\d\d$/.test(f.日期)&&!isNaN(parse(f.日期)))return{course:f.科目,date:f.日期,note:f.範圍||'',n:+i.number};
 }
+// ---------- 用這支手機的鑰匙讀寫 GitHub ----------
+async function api(path,method='GET',body){
+  let r;
+  try{r=await fetch(API+path,{method,cache:'no-store',headers:{Accept:'application/vnd.github+json',...key&&{Authorization:'Bearer '+key}},body:body&&JSON.stringify(body)})}
+  catch{throw Error('連不上 GitHub，請檢查網路。')}
+  if(r.ok)return r.json();
+  if(r.status==401)throw Error('鑰匙不正確或已經到期。請到後台移除，再貼一把新的。');
+  if(key&&(r.status==403||r.status==404))throw Error('GitHub 拒絕了。請確認鑰匙選了這個專案，而且 Contents 和 Issues 都是 Read and write。');
+  if(r.status==409)throw Error('資料剛在別的地方改過，請再按一次。');
+  throw Error(`GitHub 沒有接受（${r.status}），請稍後再試。`);
+}
+async function readFile(){
+  const f=await api('/contents/data.json?ref=main');
+  return{sha:f.sha,data:JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(f.content.replace(/\s/g,'')),c=>c.charCodeAt())))};
+}
+// 一筆資料一行，直接看檔案時比較好讀
+const line=o=>'{'+Object.entries(o).map(([k,v])=>JSON.stringify(k)+': '+JSON.stringify(v)).join(', ')+'}';
+const dump=d=>'{\n'+Object.entries(d).map(([k,v])=>`  ${JSON.stringify(k)}: `+(Array.isArray(v)?v.length?'[\n'+v.map(o=>'    '+line(o)).join(',\n')+'\n  ]':'[]':JSON.stringify(v))).join(',\n')+'\n}\n';
+async function change(message,edit){
+  const{sha,data}=await readFile(); // 每次都從最新的檔案改起，不會蓋掉別處的修改
+  edit(data);data.updated=new Date().toISOString();
+  const bytes=new TextEncoder().encode(dump(data));
+  await api('/contents/data.json','PUT',{message,sha,branch:'main',content:btoa(Array.from(bytes,b=>String.fromCharCode(b)).join(''))});
+  S={...data,quizzes:S.quizzes};render();
+}
+async function busy(b,work){
+  b.disabled=true;
+  try{return await work()}finally{b.disabled=false}
+}
 async function load(){
-  const r=await fetch('data.json',{cache:'no-cache'});
-  if(!r.ok)throw 0;
-  const data=await r.json();
-  S={...data,quizzes:S?.quizzes||[]};fail('');render();
-  if(!repo)return;
+  let data,bad='';
+  // 網站要等一兩分鐘才會更新，有鑰匙就直接讀 GitHub 上最新的資料
+  if(repo&&key)try{data=(await readFile()).data}catch(e){bad=e.message}
+  if(!data){
+    const r=await fetch('data.json',{cache:'no-cache'});
+    if(!r.ok)throw 0;
+    data=await r.json();
+  }
+  S={...data,quizzes:S?.quizzes||[]};fail(bad);render();
+  if(!repo||bad)return;
   try{
-    const q=await fetch(API+'/issues?state=open&per_page=100');
-    if(!q.ok)throw 0;
-    S.quizzes=(await q.json()).map(quiz).filter(Boolean);render();
+    S.quizzes=(await api('/issues?state=open&per_page=100')).map(quiz).filter(Boolean);render();
   }catch{fail('暫時讀不到小考，請稍後再開一次。')}
 }
 const refresh=()=>load().catch(()=>fail('讀不到課表，請檢查網路。如果剛改過 data.json，請確認格式正確。'));
@@ -134,7 +186,7 @@ function render(){
     if(e)al.push(e.start<=S.today?`${e.name}進行中`:`${e.name}還有 ${diff(S.today,e.start)} 天`);
   }
   $('alerts').innerHTML=al.map(a=>`<li>${esc(a)}</li>`).join('');
-  drawTable();drawExams();
+  drawTable();drawExams();drawAdmin();
 }
 function drawTable(){
   const max=Math.max(5,...S.courses.map(c=>c.day));
@@ -162,7 +214,7 @@ function drawExams(){
   link();
   const all=[...S.quizzes.map(q=>({...q,name:q.course+' 小考',start:q.date,end:q.date})),...S.exams].filter(e=>e.end>=S.today).sort((a,b)=>a.start<b.start?-1:1);
   $('upcoming').innerHTML=all.map(e=>{const n=diff(S.today,e.start);
-    return`<div class="row"><div><b>${esc(e.name)}</b><small>${md(e.start)}${e.end>e.start?' 到 '+md(e.end):''}${e.note?'，'+esc(e.note):''}</small></div><span class="left">${n>0?`${n} 天後`:e.end>e.start?'進行中':'今天'}</span>${e.n?`<a class="x e" target="_blank" rel="noopener" href="${esc(GH)}/issues/${e.n}">打開</a>`:''}</div>`}).join('')||'<p>目前沒有考試。</p>';
+    return`<div class="row"><div><b>${esc(e.name)}</b><small>${md(e.start)}${e.end>e.start?' 到 '+md(e.end):''}${e.note?'，'+esc(e.note):''}</small></div><span class="left">${n>0?`${n} 天後`:e.end>e.start?'進行中':'今天'}</span>${!e.n?'':key?`<button class="x" data-quiz="${e.n}">移除</button>`:`<a class="x e" target="_blank" rel="noopener" href="${esc(GH)}/issues/${e.n}">打開</a>`}</div>`}).join('')||'<p>目前沒有考試。</p>';
 }
 function link(){
   const c=$('q-course').value,d=$('q-date').value,n=$('q-note').value.trim();
@@ -170,15 +222,101 @@ function link(){
   $('q-go').href=GH+'/issues/new?title='+encodeURIComponent(`小考：${c} ${d}`)+'&body='+encodeURIComponent(`科目：${c}\n日期：${d}\n範圍：${n}`);
 }
 $('f-quiz').addEventListener('input',link);
-$('f-quiz').onsubmit=e=>{e.preventDefault();$('q-go').click()};
-if(repo){$('a-data').href=GH+'/edit/main/data.json';$('a-test').href=GH+'/actions/workflows/notify.yml';$('a-quiz').href=GH+'/issues'}
+$('f-quiz').onsubmit=async e=>{
+  e.preventDefault();
+  if(!key)return $('q-go').click();
+  const c=$('q-course').value,d=$('q-date').value,n=$('q-note').value.trim();
+  try{
+    await busy($('q-save'),async()=>{
+      const q=quiz(await api('/issues','POST',{title:`小考：${c} ${d}`,body:`科目：${c}\n日期：${d}\n範圍：${n}`}));
+      if(!q)throw Error('這把鑰匙不是專案主人的，通知不會採用這個小考。');
+      S.quizzes.push(q);
+    });
+    $('q-note').value='';render();fail('');done(`已新增：${c} 小考，${md(d)}`);
+  }catch(x){fail(x.message)}
+};
+
+// ---------- 後台表單 ----------
+const DAYS=[...W].map((w,i)=>[i+1,'週'+w]);
+const KINDS={
+  courses:{title:'課程',sort:c=>c.day*100+c.start,text:c=>[c.name,`週${W[c.day-1]} ${nums(c)}${c.room?'，'+c.room:''}`],
+    fields:[['name','課名'],['room','教室'],['day','星期',()=>DAYS],['start','從第幾節',()=>S.periods.map(p=>[p.n,`第 ${p.n} 節 ${p.start}`])],['end','到第幾節',()=>S.periods.map(p=>[p.n,`第 ${p.n} 節 ${p.end}`])]],
+    check:(c,rest)=>{const h=rest.find(o=>o.day==c.day&&o.start<=c.end&&c.start<=o.end);return h&&`這個時間已經有「${h.name}」。`}},
+  exams:{title:'大考',sort:e=>e.start,text:e=>[e.name,`${md(e.start)}到 ${md(e.end)}`],fields:[['name','名稱'],['start','開始','date'],['end','結束','date']]},
+  holidays:{title:'放假日',sort:h=>h.date,text:h=>[h.name,md(h.date)],fields:[['name','名稱'],['date','日期','date']],check:(h,rest)=>rest.some(o=>o.date==h.date)&&'這一天已經有放假日了。'},
+  terms:{title:'學期',sort:t=>t.start,text:t=>[t.name,`${md(t.start)}到 ${md(t.end)}${t.use_timetable?'，使用這份課表':''}`],fields:[['name','名稱'],['start','開始','date'],['end','結束','date'],['use_timetable','使用這份課表',()=>[[true,'是'],[false,'否']]]]},
+};
+const same=(a,b)=>JSON.stringify(a)==JSON.stringify(b);
+let edit;
+function drawAdmin(){
+  $('setup').hidden=!!key;
+  $('lists').hidden=$('b-renew').hidden=$('b-forget').hidden=$('q-save').hidden=!key;
+  $('q-go').hidden=$('q-help').hidden=!!key;
+  $('lists').innerHTML=Object.entries(KINDS).map(([k,K])=>`<div class="top"><h2>${K.title}</h2><button class="b alt" data-add="${k}">新增${K.title}</button></div>`+
+    S[k].map((o,i)=>{const[a,b]=K.text(o);return`<div class="row"><div><b>${esc(a)}</b><small>${esc(b)}</small></div><button class="x e" data-edit="${k}" data-i="${i}" aria-label="修改 ${esc(a)} ${esc(b)}">修改</button></div>`}).join('')).join('');
+}
+function openEdit(kind,old){
+  const K=KINDS[kind];edit={kind,old};
+  $('d-title').textContent=(old?'修改':'新增')+K.title;
+  document.querySelectorAll('#f-edit label').forEach(l=>l.remove());
+  $('d-err').insertAdjacentHTML('beforebegin',K.fields.map(([f,label,t])=>{
+    const v=old?.[f]??'',need=f=='room'?'':'required';
+    return typeof t=='function'?`<label>${label}<select name="${f}">${t().map(([x,n])=>`<option value="${x}"${x===v?' selected':''}>${esc(n)}</option>`).join('')}</select></label>`
+      :`<label${t?'':' class="w"'}>${label}<input name="${f}" type="${t||'text'}" maxlength="60" value="${esc(v)}" ${need}></label>`}).join(''));
+  $('d-err').textContent='';$('d-del').hidden=!old;$('d-del').textContent='刪除';
+  $('dlg').showModal();
+}
+async function commit(b,next){
+  const{kind,old}=edit,K=KINDS[kind],name=(next||old).name,verb=!next?'刪除':old?'修改':'新增';
+  try{
+    await busy(b,()=>change(`${verb}${K.title}：${name}`,d=>{
+      const i=old?d[kind].findIndex(o=>same(o,old)):d[kind].length;
+      if(i<0)throw Error('這筆資料剛在別的地方改過，請關掉後重新打開。');
+      const why=next&&K.check?.(next,d[kind].filter((_,j)=>j!=i));
+      if(why)throw Error(why);
+      d[kind].splice(i,1,...next?[next]:[]);
+      d[kind].sort((a,b)=>K.sort(a)<K.sort(b)?-1:1);
+    }));
+    $('dlg').close();fail('');done(`已${verb}：${name}`);scrollTo(0,0);
+  }catch(x){$('d-err').textContent=x.message}
+}
+$('f-edit').onsubmit=e=>{
+  e.preventDefault();
+  const next={...edit.old};
+  for(const[f,,t]of KINDS[edit.kind].fields){const v=e.target.elements[f].value;next[f]=typeof t=='function'?JSON.parse(v):v.trim()}
+  if(!next.name)return $('d-err').textContent='請填名稱。';
+  if(next.end<next.start)return $('d-err').textContent='結束不能比開始早。';
+  commit($('d-save'),next);
+};
+$('d-cancel').onclick=()=>$('dlg').close();
+$('d-del').onclick=e=>{if(e.target.textContent=='刪除')e.target.textContent='確定刪除';else commit(e.target,null)};
+const renew=()=>change('延長每日通知',()=>{});
+$('b-renew').onclick=e=>busy(e.currentTarget,renew).then(()=>{fail('');done('已延長，60 天內不會停掉。');scrollTo(0,0)},x=>{fail(x.message);scrollTo(0,0)});
+$('f-key').onsubmit=async e=>{
+  e.preventDefault();key=$('key').value.trim();$('key').value='';
+  try{
+    if(!S)throw Error('課表還沒讀到，請重新整理。');
+    await busy(e.submitter||$('f-key').querySelector('button'),renew); // 實際存一次，馬上知道權限對不對
+    try{localStorage.githubKey=key}catch{}
+    fail('');done('設定完成，之後可以直接在這裡修改。');
+  }catch(x){key='';fail(x.message)}
+  if(S)render();scrollTo(0,0);
+};
+$('b-forget').onclick=()=>{key='';try{delete localStorage.githubKey}catch{}render();fail('');done('已移除這支手機的鑰匙。');scrollTo(0,0)};
+if(repo){$('a-data').href=GH+'/edit/main/data.json';$('a-test').href=GH+'/actions/workflows/notify.yml';$('k-repo').textContent=repo.split('/')[1];
+  $('a-key').href='https://github.com/settings/personal-access-tokens/new?'+new URLSearchParams({name:'課表後台',target_name:owner,expires_in:'366',contents:'write',issues:'write'})}
 
 const unlock=()=>{$('f-lock').hidden=true;$('admin').hidden=false};
 $('f-lock').onsubmit=e=>{e.preventDefault();const ok=$('pw').value==ADMIN_PASSWORD;$('pw').value='';fail(ok?'':'密碼不正確');if(ok){unlock();try{localStorage.admin='1'}catch{}}};
 try{if(localStorage.admin)unlock()}catch{}
 document.addEventListener('click',e=>{
-  const d=e.target.closest('button')?.dataset;if(!d||!S)return;
-  if(d.v){view=d.v;fail('');history.replaceState(null,'','#'+view);render();scrollTo(0,0)}
+  const b=e.target.closest('button'),d=b?.dataset;if(!d||!S)return;
+  if(d.add)return openEdit(d.add);
+  if(d.edit)return openEdit(d.edit,S[d.edit][d.i]);
+  if(d.quiz){
+    if(b.textContent=='移除')return b.textContent='確定移除';
+    busy(b,()=>api('/issues/'+d.quiz,'PATCH',{state:'closed'})).then(()=>{S.quizzes=S.quizzes.filter(q=>q.n!=d.quiz);render();fail('');done('已移除小考。')},x=>fail(x.message));return}
+  if(d.v){view=d.v;fail('');done('');history.replaceState(null,'','#'+view);render();scrollTo(0,0)}
   else if(d.d){day=+d.d;render()}
 });
 const today=()=>wd(taipei().slice(0,10));

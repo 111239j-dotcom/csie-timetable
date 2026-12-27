@@ -161,7 +161,7 @@ def expiry_warning(now):
     idle = (now - pushed).days
     if idle < 50:
         return ""
-    return f"\n\nGitHub 排程約 {max(0, 60 - idle)} 天後會停止。到專案編輯 data.json 並儲存一次，就能延長。"
+    return f"\n\nGitHub 排程約 {max(0, 60 - idle)} 天後會停止。打開課表的「後台」，按「延長每日通知」就好。"
 
 
 def daily(data, now):
