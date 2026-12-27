@@ -1,0 +1,15 @@
+{
+  // Cloudflare Worker 的設定。name 要和 Cloudflare 上的名稱一樣，不然部署會失敗。
+  "name": "csie-line-ai",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "ai": { "binding": "AI" },
+  "vars": {
+    "REPO": "111239j-dotcom/csie-timetable",
+    "CHANNEL_ID": "2013448182"
+  }
+  // 三個密碼在 Cloudflare 後台設定，絕對不要寫在這裡：
+  //   LINE_SECRET  LINE 的 Channel secret
+  //   OWNER_ID     你自己的 LINE user ID，只有這個人能用 AI
+  //   GITHUB_KEY   GitHub 鑰匙，只需要 Issues 的 Read and write
+}
