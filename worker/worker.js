@@ -20,23 +20,32 @@ const md = d => `${+d.slice(5, 7)}/${+d.slice(8)}（${W[dow(d)]}）`;
 export const realDate = d => /^\d{4}-\d\d-\d\d$/.test(d) && !isNaN(Date.parse(d)) && plus(d, 0) === d;
 
 // ---------- 課表 ----------
-function classes(data, weekday) {
+const termOf = (data, d) => data.terms.find(t => t.start <= d && d <= t.end);
+// 還沒結束的學期，目前（或最近要開始）的排第一
+const termsLeft = (data, now) => data.terms.filter(t => t.end >= now && data.courses.some(c => c.term === t.name)).sort((a, b) => a.start < b.start ? -1 : 1);
+// 某一天可能會用到的科目：那學期的優先，沒有才列出其他學期
+function names(data, d) {
+  const of = l => [...new Set(l.map(c => c.name))], own = of(data.courses.filter(c => c.term === termOf(data, d)?.name));
+  return own.length ? own : of(data.courses.filter(c => termsLeft(data, d).some(t => t.name === c.term)));
+}
+
+function classes(data, term, weekday) {
   const at = Object.fromEntries(data.periods.map(p => [p.n, p])), out = [];
-  for (const c of data.courses.filter(c => c.day === weekday).sort((a, b) => a.start - b.start)) {
+  for (const c of data.courses.filter(c => c.term === term && c.day === weekday).sort((a, b) => a.start - b.start)) {
     const p = out.at(-1);
     if (p && p.name === c.name && p.room === c.room && p.end + 1 === c.start && c.start !== 5) p.end = c.end;
     else out.push({ ...c });
   }
-  return out.map(c => `${at[c.start].start}-${at[c.end].end} ${c.name} ${c.room}（第${c.start === c.end ? c.start : c.start + '-' + c.end}節）`);
+  return out.map(c => `${at[c.start].start && at[c.end].end ? `${at[c.start].start}-${at[c.end].end} ` : ''}${c.name} ${c.room}（第${c.start === c.end ? c.start : c.start + '-' + c.end}節）`);
 }
 
 function dayInfo(data, d) {
   const holiday = data.holidays.find(h => h.date === d);
   if (holiday) return { note: `放假：${holiday.name}`, list: [] };
-  const term = data.terms.find(t => t.start <= d && d <= t.end);
+  const term = termOf(data, d);
   if (!term) return { note: '不在學期中，沒有課', list: [] };
-  if (!term.use_timetable) return { note: '這學期的課表沒有輸入，不知道有什麼課', list: [] };
-  const list = classes(data, dow(d) || 7);
+  if (!data.courses.some(c => c.term === term.name)) return { note: '這學期的課表沒有輸入，不知道有什麼課', list: [] };
+  const list = classes(data, term.name, dow(d) || 7);
   return { note: list.length ? '' : '沒有課', list };
 }
 
@@ -59,7 +68,7 @@ export function dueText(data, items, now) {
   return lines.join('\n') || '目前沒有考試或功課。';
 }
 
-const weekText = data => [1, 2, 3, 4, 5, 6, 7].map(n => [n, classes(data, n)]).filter(([, l]) => l.length)
+const weekText = (data, term) => [1, 2, 3, 4, 5, 6, 7].map(n => [n, classes(data, term, n)]).filter(([, l]) => l.length)
   .map(([n, l]) => `星期${W[n % 7]}\n${l.join('\n')}`).join('\n\n');
 
 // 「下週三」這種說法先算好，AI 查表就不會算錯
@@ -73,7 +82,6 @@ export function prompt(data, items, now) {
     const { note, list } = dayInfo(data, d);
     return `${d} ${dayName(now, d)}：${list.length ? list.join('；') : note}`;
   });
-  const start = data.terms.find(t => t.use_timetable && t.start > now)?.start;
   return `你是大學生的課表小幫手。${STYLE}
 只能根據下面的資料回答，資料沒有的就說不知道，不要自己編。
 
@@ -82,13 +90,12 @@ export function prompt(data, items, now) {
 【接下來每一天的課】
 ${days.join('\n')}
 
-【第二學期的整週課表${start ? `，${start} 開始上課` : ''}】
-${weekText(data)}
+${termsLeft(data, now).map(t => `【${t.name} 學期的整週課表，${t.start} 到 ${t.end}${t.start > now ? '，還沒開始' : '，就是現在這學期'}】\n${weekText(data, t.name)}`).join('\n\n')}
 
 【考試、小考和功課】
 ${dueText(data, items, now)}
 
-【可以用的科目】${[...new Set(data.courses.map(c => c.name))].join('、')}
+【可以用的科目】${termsLeft(data, now).map(t => `${t.name}：${names(data, t.start).join('、')}`).join('\n')}
 
 只輸出一個 JSON 物件，不要有其他文字：
 - 一般問題：{"do":"answer","reply":"你的回答"}
@@ -148,10 +155,11 @@ async function ask(env, system, text) {
 const say = text => ({ type: 'text', text: text.slice(0, 4900) });
 
 function confirm(data, r, now) {
-  const courses = [...new Set(data.courses.map(c => c.name))], hw = r.do === 'hw', kind = hw ? '功課' : '小考';
+  const date = String(r.date || ''), courses = names(data, realDate(date) && date >= now ? date : now), hw = r.do === 'hw', kind = hw ? '功課' : '小考';
   const wanted = String(r.course || '').trim();
-  const course = courses.find(c => c === wanted) || courses.find(c => wanted && (c.startsWith(wanted) || wanted.startsWith(c.replace(/\(.*/, ''))));
-  const date = String(r.date || '');
+  // 只說「微積分」，或 AI 挑到別學期的「微積分(二)」，都換成那學期的
+  const base = wanted.replace(/[(（].*/, '');
+  const course = courses.find(c => c === wanted) || courses.find(c => base && (c.startsWith(base) || base.startsWith(c.replace(/\(.*/, ''))));
   if (!course) return say(`是哪一科的${kind}？\n${courses.join('、')}`);
   if (!realDate(date) || date < now || gap(now, date) > 365) return say(`${course}的${kind}是哪一天？請連日期一起再說一次，例如「1/6 考${course}」。`);
   const note = String(r.note || '').replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -188,7 +196,10 @@ export async function answer(env, e, now = today()) {
   const word = text.replace(/[\s?？!！。]/g, '').replace(/(有)?(什麼|哪些)課$|的課$|課表$/, '') || '課表';
   const near = { 今天: 0, 今日: 0, 明天: 1, 後天: 2 }[word];
   if (near !== undefined) return say(dayText(data, items, plus(now, near), word));
-  if (/^(課表|整週|這週|本週)$/.test(word)) return say(`第二學期課表\n\n${weekText(data)}`);
+  if (/^(課表|整週|這週|本週)$/.test(word)) {
+    const t = termsLeft(data, now)[0];
+    return say(t ? `${t.name} 課表${t.start > now ? `（${md(t.start)} 開始）` : ''}\n\n${weekText(data, t.name)}` : '還沒有輸入課表。');
+  }
   if (/^(小考|功課|作業|考試|期中考|期末考|行事曆)$/.test(word)) return say(dueText(data, items, now));
   if (/^(說明|幫助|help|你好|嗨|hi)$/i.test(word)) return say(HELP);
   let r;
