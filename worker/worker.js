@@ -3,13 +3,16 @@
 
 // ========== 想改 AI 的個性或模型，改這裡 ==========
 const STYLE = '用繁體中文，像同學聊天一樣簡短，最多五行。不要用 Markdown 符號。';
-const MODELS = ['@cf/google/gemma-4-26b-a4b-it', '@cf/zai-org/glm-4.7-flash']; // 第一個失敗就換第二個
+// 第一個失敗就換第二個。後面是每一百萬個 token 的點數：[讀進去的, 寫出來的]，換模型時要一起改
+// 查費率：https://developers.cloudflare.com/workers-ai/platform/pricing/
+const MODELS = { '@cf/google/gemma-4-26b-a4b-it': [9091, 27273], '@cf/zai-org/glm-4.7-flash': [5500, 36400] };
+const FREE = 10000; // 每天免費的點數，台北早上 8 點重新計算
 const DAYS_AHEAD = 21; // 給 AI 看未來幾天
 // ==================================================
 
 const LINE = 'https://api.line.me';
 const W = '日一二三四五六';
-const HELP = '你可以這樣問我：\n・明天有什麼課？\n・星期三第一節在哪間教室？\n・最近有什麼考試？\n\n也可以直接新增：\n・下週三考微積分第三章\n・星期五要交程式語言作業';
+const HELP = '你可以這樣問我：\n・明天有什麼課？\n・星期三第一節在哪間教室？\n・最近有什麼考試？\n\n也可以直接新增：\n・下週三考微積分第三章\n・星期五要交國文作業\n\n打「用量」可以看 AI 還剩多少。';
 
 // ---------- 日期（都用台北時間的 YYYY-MM-DD 字串） ----------
 export const today = (now = Date.now()) => new Date(now + 8 * 36e5).toISOString().slice(0, 10);
@@ -147,13 +150,40 @@ export function readJson(out) {
   if (a < 0 || b < a) throw Error('AI 沒有回傳 JSON');
   return JSON.parse(t.slice(a, b + 1));
 }
+// 每問一次就記一筆，8 天後自動刪除。日期用 UTC，剛好和 Cloudflare 重新計算的時間一樣
+async function count(env, [read, write], u) {
+  if (!env.USAGE || !u) return;
+  const n = (u.prompt_tokens * read + u.completion_tokens * write) / 1e6;
+  await env.USAGE.put(`${new Date().toISOString()} ${crypto.randomUUID()}`, '', { metadata: { n }, expirationTtl: 8 * 86400 })
+    .catch(e => console.error('usage', e.message));
+}
+async function usage(env, token) {
+  const rows = [], day = new Date().toISOString().slice(0, 10), num = n => Math.round(n).toLocaleString('en-US');
+  for (let cursor, end = false; !end;) {
+    const r = await env.USAGE.list({ cursor });
+    rows.push(...r.keys.filter(k => k.name.slice(0, 10) > plus(day, -7)).map(k => ({ d: k.name.slice(0, 10), n: k.metadata?.n || 0 })));
+    end = r.list_complete; cursor = r.cursor;
+  }
+  const sum = l => l.reduce((a, x) => a + x.n, 0), now = rows.filter(x => x.d === day), left = Math.max(0, FREE - sum(now));
+  const each = rows.length ? sum(rows) / rows.length : 14; // 平均問一次幾點
+  const lines = ['AI 用量（估計）', `今天用了 ${num(sum(now))} 點，問了 ${now.length} 次`, `還剩 ${num(left)} 點，大約可以再問 ${num(Math.floor(left / each))} 次`,
+    `最近 7 天：${num(sum(rows))} 點，${rows.length} 次`, '每天早上 8 點重新計算，用完只會暫停，不會扣錢。'];
+  try {
+    const h = { headers: { Authorization: 'Bearer ' + token } }, [q, c] = await Promise.all(['', '/consumption'].map(p => fetch(LINE + '/v2/bot/message/quota' + p, h).then(r => r.json())));
+    if (q.value && c.totalUsage >= 0) lines.push('', 'LINE 通知', `這個月傳了 ${c.totalUsage}／${q.value} 則（你問我答的不算）`);
+  } catch (e) { console.error('quota', e.message); }
+  return lines.join('\n');
+}
+
 async function ask(env, system, text) {
   let last;
-  for (const model of MODELS) try {
-    const r = readJson(await env.AI.run(model, {
+  for (const [model, rate] of Object.entries(MODELS)) try {
+    const out = await env.AI.run(model, {
       messages: [{ role: 'system', content: system }, { role: 'user', content: text }],
       max_completion_tokens: 1500, temperature: 0.2, chat_template_kwargs: { enable_thinking: false },
-    }));
+    });
+    await count(env, rate, out?.usage);
+    const r = readJson(out);
     if (r.do === 'quiz' || r.do === 'hw' || (r.do === 'answer' && typeof r.reply === 'string' && r.reply.trim())) return r;
     throw Error('AI 的格式不對');
   } catch (e) { last = e; console.error(model, e.message); }
@@ -197,10 +227,12 @@ async function save(env, raw) {
   return say('收到，新增完成後會再傳一則確認給你。');
 }
 
-export async function answer(env, e, now = today()) {
+export async function answer(env, e, now = today(), token = '') {
   if (e.type === 'postback') return save(env, e.postback.data);
   if (e.message.type !== 'text') return say('我只看得懂文字。\n\n' + HELP);
-  const text = e.message.text.trim().slice(0, 500), { data, items } = await load(env);
+  const text = e.message.text.trim().slice(0, 500);
+  if (env.USAGE && text.length <= 20 && /用量|額度/.test(text)) return say(await usage(env, token));
+  const { data, items } = await load(env);
   // 常用的問法不經過 AI，又快又不會錯
   const word = text.replace(/[\s?？!！。]/g, '').replace(/(有)?(什麼|哪些)課$|的課$|課表$/, '') || '課表';
   const near = { 今天: 0, 今日: 0, 明天: 1, 後天: 2 }[word];
@@ -239,7 +271,7 @@ async function handle(env, e) {
   else if (user !== env.OWNER_ID) message = say('這是私人的課表小幫手，只有主人能用。');
   else {
     await line(access_token, '/v2/bot/chat/loading/start', { chatId: user, loadingSeconds: 20 });
-    try { message = await answer(env, e); }
+    try { message = await answer(env, e, today(), access_token); }
     catch (x) { console.error(x.message); message = say('出了點問題，請等一下再試一次。'); }
   }
   await line(access_token, '/v2/bot/message/reply', { replyToken: e.replyToken, messages: [message] });
