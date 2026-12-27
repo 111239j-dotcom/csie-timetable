@@ -5,6 +5,8 @@
   "compatibility_date": "2026-12-01",
   "ai": { "binding": "AI" },
   "kv_namespaces": [{ "binding": "USAGE" }], // 記錄 AI 用量，第一次上線時 Cloudflare 會自動建立
+  "durable_objects": { "bindings": [{ "name": "CHAT", "class_name": "Chat" }] }, // 記得剛剛的對話
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Chat"] }],
   "observability": { "enabled": true }, // 留下執行紀錄，出問題時才查得到
   "vars": {
     "REPO": "111239j-dotcom/csie-timetable",

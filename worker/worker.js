@@ -1,5 +1,5 @@
 // LINE 上的課表 AI，跑在 Cloudflare Workers 免費版。
-// 課表和日期都由程式算好，AI 只負責聽懂問題和回答；新增前一定先問過本人。
+// 課表和日期都由程式算好，AI 只負責聽懂問題和回答；新增、修改、移除前一定先問過本人。
 
 // ========== 想改 AI 的個性或模型，改這裡 ==========
 const STYLE = '用繁體中文，像同學聊天一樣簡短，最多五行。不要用 Markdown 符號。';
@@ -8,11 +8,13 @@ const STYLE = '用繁體中文，像同學聊天一樣簡短，最多五行。�
 const MODELS = { '@cf/google/gemma-4-26b-a4b-it': [9091, 27273], '@cf/zai-org/glm-4.7-flash': [5500, 36400] };
 const FREE = 10000; // 每天免費的點數，台北早上 8 點重新計算
 const DAYS_AHEAD = 21; // 給 AI 看未來幾天
+const THINK = true; // 讓 AI 先想再回答：比較聰明，但比較慢、點數用得多
+const REMEMBER = 6; // 記得最近幾次對話，超過 30 分鐘就忘掉
 // ==================================================
 
 const LINE = 'https://api.line.me';
 const W = '日一二三四五六';
-const HELP = '你可以這樣問我：\n・明天有什麼課？\n・星期三第一節在哪間教室？\n・最近有什麼考試？\n\n也可以直接新增：\n・下週三考微積分第三章\n・星期五要交國文作業\n\n打「用量」可以看 AI 還剩多少。';
+const HELP = '你可以這樣問我：\n・明天有什麼課？\n・星期三第一節在哪間教室？\n・最近有什麼考試？\n\n也可以直接新增：\n・下週三晚上7點考微積分第三章\n・星期五要交國文作業\n\n記錯了也可以改：\n・微積分改成星期四考\n・國文作業不用交了\n\n打「用量」可以看 AI 還剩多少。';
 
 // ---------- 日期（都用台北時間的 YYYY-MM-DD 字串） ----------
 export const today = (now = Date.now()) => new Date(now + 8 * 36e5).toISOString().slice(0, 10);
@@ -33,14 +35,18 @@ function names(data, d) {
   return own.length ? own : of(data.courses.filter(c => termsLeft(data, d).some(t => t.name === c.term)));
 }
 
-function classes(data, term, weekday) {
-  const at = Object.fromEntries(data.periods.map(p => [p.n, p])), out = [];
+function merged(data, term, weekday) {
+  const out = [];
   for (const c of data.courses.filter(c => c.term === term && c.day === weekday).sort((a, b) => a.start - b.start)) {
     const p = out.at(-1);
     if (p && p.name === c.name && p.room === c.room && p.end + 1 === c.start && c.start !== 5) p.end = c.end;
     else out.push({ ...c });
   }
-  return out.map(c => `${at[c.start].start && at[c.end].end ? `${at[c.start].start}-${at[c.end].end} ` : ''}${c.name}${c.room && ' ' + c.room}（第${c.start === c.end ? c.start : c.start + '-' + c.end}節）`);
+  return out;
+}
+const clock = (data, c) => { const at = n => data.periods.find(p => p.n === n); return at(c.start).start && at(c.end).end ? `${at(c.start).start}-${at(c.end).end}` : ''; };
+function classes(data, term, weekday) {
+  return merged(data, term, weekday).map(c => `${clock(data, c) && clock(data, c) + ' '}${c.name}${c.room && ' ' + c.room}（第${c.start === c.end ? c.start : c.start + '-' + c.end}節）`);
 }
 
 // 只上某一天的課，例如補課
@@ -70,9 +76,9 @@ export function dayText(data, items, d, label) {
   return lines.join('\n');
 }
 
-export function dueText(data, items, now) {
+export function dueText(data, items, now, ids) {
   const all = [
-    ...(items || []).filter(q => q.hw || q.date >= now).map(q => ({ d: q.date, t: `${q.course} ${q.hw ? '功課' : '小考'}${q.note ? '，' + q.note : ''}` })),
+    ...(items || []).filter(q => q.hw || q.date >= now).map(q => ({ d: q.date, t: `${ids ? `[編號 ${q.id}] ` : ''}${q.course} ${q.hw ? '功課' : '小考'}${q.note ? '，' + q.note : ''}` })),
     ...data.exams.filter(e => e.end >= now).map(e => ({ d: e.start, t: `${e.name}（到 ${md(e.end)}）` })),
   ].sort((a, b) => a.d < b.d ? -1 : 1);
   const lines = all.map(x => { const n = gap(now, x.d); return `${md(x.d)} ${x.t}，${n > 0 ? `還有 ${n} 天` : n ? '已經開始或過期' : '就是今天'}`; });
@@ -89,7 +95,7 @@ function dayName(now, d) {
   return [['今天', '明天', '後天'][n], ['這週', '下週', '下下週'][week] && ['這週', '下週', '下下週'][week] + W[dow(d)]].filter(Boolean).join('、');
 }
 
-export function prompt(data, items, now) {
+export function prompt(data, items, now, history = []) {
   const days = Array.from({ length: DAYS_AHEAD + 1 }, (_, i) => plus(now, i)).map(d => {
     const { note, list } = dayInfo(data, d);
     return `${d} ${dayName(now, d)}：${list.length ? list.join('；') : note}`;
@@ -104,16 +110,31 @@ ${days.join('\n')}
 
 ${termsLeft(data, now).map(t => `【${t.name} 學期的整週課表，${t.start} 到 ${t.end}${t.start > now ? '，還沒開始' : '，就是現在這學期'}】\n${weekText(data, t.name)}`).join('\n\n')}
 
-【考試、小考和功課】
-${dueText(data, items, now)}
+【考試、小考和功課】（有編號的是使用者自己記的，可以改）
+${dueText(data, items, now, true)}
 
 【可以用的科目】${termsLeft(data, now).map(t => `${t.name}：${names(data, t.start).join('、')}`).join('\n')}
 
-只輸出一個 JSON 物件，不要有其他文字：
-- 一般問題：{"do":"answer","reply":"你的回答"}
-- 使用者說他有小考要記下來：{"do":"quiz","course":"科目","date":"YYYY-MM-DD","note":"範圍，沒有就空字串"}
-- 使用者說他有功課、作業或報告要記下來：{"do":"hw","course":"科目","date":"繳交日期 YYYY-MM-DD","note":"內容，沒有就空字串"}
-只是在問問題時一律用 answer。日期要查上面的表，不要自己算。新增時缺少科目或日期，就用 answer 問清楚。你不能修改或刪除資料，被要求時請他打開後台。`;
+【剛剛的對話】
+${history.map(h => `使用者：${h.u}\n你：${h.a}`).join('\n') || '（沒有）'}
+
+使用者的話可能是接著剛剛的對話說的，例如「要」「對」「改成七點」，要一起看才知道意思。
+只輸出一個 JSON 物件，不要有其他文字。
+
+一、只是問問題或聊天：{"do":"answer","reply":"你的回答"}
+二、要記下、修改或移除小考和功課：{"do":"change","list":[...]}，一句話說了幾件事就放幾項，最多三項，每一項是：
+- 新增：{"op":"add","kind":"quiz 或 hw","course":"科目","date":"YYYY-MM-DD","time":"時間","note":"範圍或內容"}
+- 修改：{"op":"edit","id":編號,"course":"","date":"","time":"","note":""}，只填有要改的，其他留空字串
+- 移除：{"op":"delete","id":編號}
+
+規則：
+- 老師考的都算 quiz，包括某一科的期中考和期末考；功課、作業、報告是 hw。
+- 使用者說的科目和日期已經有編號時，是要修改那一項，不要重複新增。
+- time 寫 24 小時制，例如晚上七點是 "19:00"；說在上課時間考就寫 "class"；沒說就空字串。時間不要寫進 note。
+- note 只寫那一項自己的範圍或內容，不要把別科的事寫進去；沒有就空字串。
+- 日期要查上面的表，不要自己算。同一句話前面說了日期，後面沒說，就是同一天。
+- 缺少科目或日期，又不能從對話看出來，就用 answer 問清楚。
+- 你只是提出要改什麼，程式會請使用者按按鈕確認，所以不要說已經改好了。課表本身不能改，請他打開後台。`;
 }
 
 // ---------- 讀資料 ----------
@@ -129,7 +150,7 @@ export function parseIssue(env, x) {
   if (x.pull_request || x.user?.login?.toLowerCase() !== owner(env)) return null; // 別人開的不算
   const f = Object.fromEntries([...(x.body || '').matchAll(/^(科目|日期|範圍|繳交|內容)[：:][ \t]*(.*?)\s*$/gm)].map(m => [m[1], m[2]]));
   const hw = !!f['繳交'], date = f['繳交'] || f['日期'] || '';
-  return f['科目'] && realDate(date) ? { course: f['科目'], date, note: f[hw ? '內容' : '範圍'] || '', hw } : null;
+  return f['科目'] && realDate(date) ? { id: x.number, course: f['科目'], date, note: f[hw ? '內容' : '範圍'] || '', hw } : null;
 }
 async function load(env) {
   const [data, items] = await Promise.all([
@@ -175,59 +196,108 @@ async function usage(env, token) {
   return lines.join('\n');
 }
 
+const late = (p, s) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(Error('太久了')), s * 1000))]);
 async function ask(env, system, text) {
-  let last;
+  let last, think = THINK;
   for (const [model, rate] of Object.entries(MODELS)) try {
-    const out = await env.AI.run(model, {
+    const out = await late(env.AI.run(model, {
       messages: [{ role: 'system', content: system }, { role: 'user', content: text }],
-      max_completion_tokens: 1500, temperature: 0.2, chat_template_kwargs: { enable_thinking: false },
-    });
+      max_completion_tokens: think ? 3000 : 1000, temperature: 0.2, chat_template_kwargs: { enable_thinking: think },
+    }), think ? 17 : 9); // Cloudflare 最多讓我們跑 30 秒
     await count(env, rate, out?.usage);
     const r = readJson(out);
-    if (r.do === 'quiz' || r.do === 'hw' || (r.do === 'answer' && typeof r.reply === 'string' && r.reply.trim())) return r;
+    if ((r.do === 'change' && Array.isArray(r.list) && r.list.length) || (r.do === 'answer' && typeof r.reply === 'string' && r.reply.trim())) return r;
     throw Error('AI 的格式不對');
-  } catch (e) { last = e; console.error(model, e.message); }
+  } catch (e) { last = e; think = false; console.error(model, e.message); }
   throw last;
 }
 
 // ---------- 回覆 ----------
 const say = text => ({ type: 'text', text: text.slice(0, 4900) });
 
-function confirm(data, r, now) {
-  const date = String(r.date || ''), courses = names(data, realDate(date) && date >= now ? date : now), hw = r.do === 'hw', kind = hw ? '功課' : '小考';
-  const wanted = String(r.course || '').trim();
+// 時間寫在範圍的最前面，例如「19:00 第三章」，網頁和每天的通知就會一起顯示
+const TIME = /^(\d\d:\d\d(?:-\d\d:\d\d)?) ?/;
+function classTime(data, d, course) {
+  const c = merged(data, termOf(data, d)?.name, dow(d) || 7).find(c => c.name === course);
+  return c ? clock(data, c) : '';
+}
+
+// 把 AI 說的一項檢查一遍，整理成 { op, id, hw, course, date, note }；有問題就回傳要問使用者的話
+function check(data, items, x, now) {
+  const old = x.op === 'add' ? null : (items || []).find(q => q.id === +x.id);
+  if (x.op !== 'add' && !old) return '找不到你要改的那一項，請說清楚是哪一科、哪一天的。';
+  if (x.op === 'delete') return { ...old, op: 'delete' };
+  const hw = old ? old.hw : x.kind === 'hw', kind = hw ? '功課' : '小考', text = v => String(v ?? '').replace(/\s+/g, ' ').trim();
+  const date = text(x.date) || old?.date || '', wanted = text(x.course) || old?.course || '';
+  const courses = names(data, realDate(date) && date >= now ? date : now);
   // 只說「微積分」，或 AI 挑到別學期的「微積分(二)」，都換成那學期的
   const base = wanted.replace(/[(（].*/, '');
   const course = courses.find(c => c === wanted) || courses.find(c => base && (c.startsWith(base) || base.startsWith(c.replace(/\(.*/, ''))));
-  if (!course) return say(`是哪一科的${kind}？\n${courses.join('、')}`);
-  if (!realDate(date) || date < now || gap(now, date) > 365) return say(`${course}的${kind}是哪一天？請連日期一起再說一次，例如「1/6 考${course}」。`);
-  const note = String(r.note || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (!course) return `是哪一科的${kind}？\n${courses.join('、')}`;
+  if (!realDate(date) || date < now || gap(now, date) > 365) return `${course}的${kind}是哪一天？請連日期一起再說一次，例如「1/6 考${course}」。`;
+  let time = text(x.time).replace(/(^|-)(\d):/g, '$10$2:');
+  if (time === 'class') {
+    time = classTime(data, date, course);
+    if (!time) return `${md(date)}沒有${course}的課，請直接說幾點。`;
+  } else if (!/^([01]\d|2[0-3]):[0-5]\d(-([01]\d|2[0-3]):[0-5]\d)?$/.test(time)) time = old?.note.match(TIME)?.[1] || '';
+  const note = (text(x.note) || old?.note || '').replace(TIME, '').slice(0, 60);
+  return { op: x.op === 'edit' ? 'edit' : 'add', id: old?.id, hw, course, date, note: `${time} ${note}`.trim() };
+}
+
+const OP = { add: '新增', edit: '改成', delete: '移除' };
+const show = q => `${OP[q.op]}${q.hw ? '功課' : '小考'}：${q.course}\n${md(q.date)}${q.note && ' ' + q.note}`;
+function confirm(data, items, list, now) {
+  const all = [];
+  for (const x of list.slice(0, 3)) {
+    const q = check(data, items, x, now);
+    if (typeof q === 'string') return say(q);
+    const old = (items || []).find(i => i.id === q.id);
+    if (q.op === 'edit' && old.course === q.course && old.date === q.date && old.note === q.note) continue; // 沒有不一樣
+    all.push(q);
+  }
+  if (!all.length) return say('這一項本來就是這樣記的，不用改。');
+  const pack = () => JSON.stringify(all.map(q => q.op === 'delete' ? ['delete', q.id] : [q.op, q.id || 0, +q.hw, q.course, q.date, q.note]));
+  const body = () => `這樣對嗎？\n\n${all.map(show).join('\n\n')}`;
+  // LINE 規定按鈕資料最多 300 字、內容最多 240 字，太長就縮短最長的備註
+  while (pack().length > 300 || body().length > 240) { const q = all.reduce((a, b) => b.note.length > a.note.length ? b : a); if (!q.note) break; q.note = q.note.slice(0, -1); }
   return {
-    type: 'template', altText: `要新增${course}${kind}嗎？`,
-    template: {
-      type: 'confirm', text: `要新增這項${kind}嗎？\n科目：${course}\n${hw ? '繳交' : '日期'}：${md(date)}${note ? `\n${hw ? '內容' : '範圍'}：${note}` : ''}`,
-      actions: [
-        { type: 'postback', label: '新增', displayText: '新增', data: JSON.stringify([hw ? 'hw' : 'quiz', course, date, note]) },
-        { type: 'postback', label: '不要', displayText: '不要', data: 'no' },
-      ],
-    },
+    type: 'template', altText: '請確認要改的內容',
+    template: { type: 'confirm', text: body(), actions: [
+      { type: 'postback', label: '確定', displayText: '確定', data: pack() },
+      { type: 'postback', label: '不要', displayText: '不要', data: 'no' },
+    ] },
   };
 }
 
 async function save(env, raw) {
-  if (raw === 'no') return say('好，沒有新增。');
-  const [kind, c, d, n] = JSON.parse(raw), hw = kind === 'hw', t = hw ? '功課' : '小考', title = `${t}：${c} ${d}`;
-  if (!env.GITHUB_KEY) return say(`還沒設定 GitHub 鑰匙，請到這裡新增：\n${site(env)}#${kind}`);
-  const api = `https://api.github.com/repos/${env.REPO}/issues`;
-  const body = hw ? `科目：${c}\n繳交：${d}\n內容：${n}` : `科目：${c}\n日期：${d}\n範圍：${n}`;
-  // 連按兩次「新增」也只會有一筆
-  if ((await get(api + '?state=open&per_page=100', env.GITHUB_KEY)).some(x => x.title === title && (x.body || '').replace(/\r/g, '').trim() === body.trim())) return say('這一項已經有了。');
-  const r = await fetch(api, { method: 'POST', headers: { 'User-Agent': 'csie-timetable', Authorization: 'Bearer ' + env.GITHUB_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ title, body }) });
-  if (!r.ok) throw Error('GitHub ' + r.status);
-  return say('收到，新增完成後會再傳一則確認給你。');
+  if (raw === 'no') return say('好，沒有更動。');
+  const list = JSON.parse(raw);
+  if (!Array.isArray(list[0])) return say('這是舊的按鈕，請再跟我說一次要記什麼。');
+  if (!env.GITHUB_KEY) return say(`還沒設定 GitHub 鑰匙，請到這裡新增：\n${site(env)}#quiz`);
+  const api = `https://api.github.com/repos/${env.REPO}/issues`, open = await get(api + '?state=open&per_page=100', env.GITHUB_KEY), done = [];
+  const send = async (url, method, body) => {
+    const r = await fetch(url, { method, headers: { 'User-Agent': 'csie-timetable', Authorization: 'Bearer ' + env.GITHUB_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) throw Error('GitHub ' + r.status);
+  };
+  try {
+    for (const [op, id, h, c, d, n] of list) {
+      const hw = !!h, old = op === 'add' ? null : open.filter(x => x.number === id).map(x => parseIssue(env, x))[0];
+      if (op !== 'add' && !old) { done.push('有一項已經不在了，沒有更動。'); continue; }
+      if (op === 'delete') { await send(`${api}/${id}`, 'PATCH', { state: 'closed' }); done.push(show({ ...old, op }).replace('移除', '已移除')); continue; }
+      const title = `${hw ? '功課' : '小考'}：${c} ${d}`, body = hw ? `科目：${c}\n繳交：${d}\n內容：${n}` : `科目：${c}\n日期：${d}\n範圍：${n}`, q = { op, hw, course: c, date: d, note: n };
+      // 連按兩次「確定」也只會有一筆
+      if (op === 'add' && open.some(x => x.title === title && (x.body || '').replace(/\r/g, '').trim() === body.trim())) { done.push(`${c}這一項已經有了。`); continue; }
+      await send(op === 'add' ? api : `${api}/${id}`, op === 'add' ? 'POST' : 'PATCH', { title, body });
+      done.push(show(q).replace(OP[op], op === 'add' ? '已新增' : '已改成'));
+    }
+  } catch (e) {
+    console.error('save', e.message);
+    return say([...done, '後面的沒有存成功，請等一下再說一次。'].join('\n\n'));
+  }
+  return say(done.join('\n\n'));
 }
 
-export async function answer(env, e, now = today(), token = '') {
+export async function answer(env, e, now = today(), token = '', history = []) {
   if (e.type === 'postback') return save(env, e.postback.data);
   if (e.message.type !== 'text') return say('我只看得懂文字。\n\n' + HELP);
   const text = e.message.text.trim().slice(0, 500);
@@ -244,10 +314,26 @@ export async function answer(env, e, now = today(), token = '') {
   if (/^(小考|功課|作業|考試|期中考|期末考|行事曆)$/.test(word)) return say(dueText(data, items, now));
   if (/^(說明|幫助|help|你好|嗨|hi)$/i.test(word)) return say(HELP);
   let r;
-  try { r = await ask(env, prompt(data, items, now), text); }
+  try { r = await ask(env, prompt(data, items, now, history), text); }
   catch { return say(`AI 現在沒辦法回答，可能是今天的免費額度用完了，早上 8 點會恢復。\n打「今天」「明天」「課表」「考試」還是可以查。`); }
-  return r.do === 'answer' ? say(r.reply.trim()) : confirm(data, r, now);
+  return r.do === 'answer' ? say(r.reply.trim()) : confirm(data, items, r.list, now);
 }
+
+// ---------- 記得剛剛的對話 ----------
+// Durable Object：Cloudflare 上的一個小記事本，只存最近幾次對話
+export class Chat {
+  constructor(ctx) { this.box = ctx.storage; }
+  async fetch(req) {
+    const now = Date.now(), log = ((await this.box.get('log')) || []).filter(h => now - h.t < 30 * 6e4);
+    if (req.method === 'POST') await this.box.put('log', [...log, { ...await req.json(), t: now }].slice(-REMEMBER));
+    return Response.json(log);
+  }
+}
+const chat = async (env, add) => {
+  if (!env.CHAT) return [];
+  try { return await (await env.CHAT.get(env.CHAT.idFromName('me')).fetch('https://chat/', add && { method: 'POST', body: JSON.stringify(add) })).json(); }
+  catch (e) { console.error('chat', e.message); return []; } // 記不得也要能回答
+};
 
 // ---------- LINE ----------
 export async function signed(secret, body, signature) {
@@ -270,11 +356,13 @@ async function handle(env, e) {
   if (!env.OWNER_ID) message = say(`還差一步：把下面這串存成 OWNER_ID\n${user}`);
   else if (user !== env.OWNER_ID) message = say('這是私人的課表小幫手，只有主人能用。');
   else {
-    await line(access_token, '/v2/bot/chat/loading/start', { chatId: user, loadingSeconds: 20 });
-    try { message = await answer(env, e, today(), access_token); }
+    const [history] = await Promise.all([chat(env), line(access_token, '/v2/bot/chat/loading/start', { chatId: user, loadingSeconds: 30 })]);
+    try { message = await answer(env, e, today(), access_token, history); }
     catch (x) { console.error(x.message); message = say('出了點問題，請等一下再試一次。'); }
   }
   await line(access_token, '/v2/bot/message/reply', { replyToken: e.replyToken, messages: [message] });
+  const said = e.type === 'postback' ? (e.postback.data === 'no' ? '（按了不要）' : '（按了確定）') : e.message.text;
+  if (user === env.OWNER_ID && said) await chat(env, { u: said.slice(0, 300), a: (message.text || `（請使用者按按鈕確認）${message.template.text}`).slice(0, 400) });
 }
 
 export default {
