@@ -73,7 +73,7 @@ export function prompt(data, items, now) {
     const { note, list } = dayInfo(data, d);
     return `${d} ${dayName(now, d)}：${list.length ? list.join('；') : note}`;
   });
-  const start = data.terms.find(t => t.use_timetable && t.end >= now)?.start;
+  const start = data.terms.find(t => t.use_timetable && t.start > now)?.start;
   return `你是大學生的課表小幫手。${STYLE}
 只能根據下面的資料回答，資料沒有的就說不知道，不要自己編。
 
