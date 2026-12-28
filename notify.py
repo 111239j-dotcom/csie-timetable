@@ -194,7 +194,7 @@ def send_ntfy(title, body, at=None):
 
 
 def already_sent(title):
-    """同一天會執行兩次以防漏掉；ntfy 上已經有今天的通知就不再送。"""
+    """同一天會執行好幾次以防漏掉；ntfy 上已經有今天的通知就不再送。"""
     url = f"{NTFY}/{os.environ['NTFY_TOPIC']}/json?poll=1&since=12h&scheduled=1"
     rows = request(url, token=os.environ.get("NTFY_TOKEN")).splitlines()
     day = title.split("：")[0] + "："
