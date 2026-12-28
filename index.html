@@ -55,7 +55,7 @@ nav .in{display:flex}nav button{flex:1;min-height:56px;border:0;background:none;
 a.b{display:flex;align-items:center;justify-content:center;text-decoration:none}a.x{display:grid;place-items:center;text-decoration:none}a.row,button.row{color:inherit;text-decoration:none;min-height:60px;width:100%}button.row{border-width:0 0 1px;background:none;text-align:left}#setup a{color:var(--act)}#err,#ok{margin-top:16px;color:var(--bad)}#ok{color:var(--act);font-weight:600}
 .top{display:flex;align-items:center;justify-content:space-between;margin-top:28px}.top h2{margin:0}ol{padding-left:22px;margin:0 0 12px}li{margin-bottom:6px}
 dialog{width:min(480px,calc(100vw - 24px));border:0;border-radius:18px;padding:20px;background:var(--bg);color:var(--ink)}dialog::backdrop{background:#0008}dialog h2{margin-top:0}dialog form{margin:0}#d-err{color:var(--bad);margin:0}button:disabled{opacity:.5}
-.danger{background:none;color:var(--bad)}
+.danger{background:none;color:var(--bad)}.bad{color:var(--bad)}#lists .terms+.terms{margin-top:8px}
 </style>
 </head>
 <body>
@@ -98,13 +98,14 @@ dialog{width:min(480px,calc(100vw - 24px));border:0;border-radius:18px;padding:2
     </div>
     <div id="lists" hidden></div>
     <div id="tools">
-    <h2>每日通知</h2>
-    <button class="row" id="b-renew" hidden><div><b>延長每日通知</b><small>GitHub 會停掉 60 天沒更新的專案，按一下就重新計算</small></div></button>
-    <a class="row" id="a-test" target="_blank" rel="noopener"><div><b>傳送測試通知</b><small>要登入 GitHub，打開後按 Run workflow</small></div></a>
-    <h2>這台裝置</h2>
-    <a class="row" id="a-data" target="_blank" rel="noopener"><div><b>直接編輯資料檔</b><small>要登入 GitHub，可修改節次時間</small></div></a>
+    <h2>每天早上 6 點的通知</h2>
+    <a class="row go" id="a-test" target="_blank" rel="noopener"><div><b>現在傳一則試試</b><small>到 GitHub 按 Run workflow，用 1 則額度</small></div></a>
+    <button class="row go" id="b-renew" hidden><div><b>延長每日通知</b><small id="renew-by"></small></div></button>
+    <details><summary>其他設定</summary>
     <button class="row" id="b-logout"><div><b>登出後台</b><small>下次要重新輸入密碼，鑰匙會留在這台裝置</small></div></button>
-    <button class="row" id="b-forget" hidden><div><b>移除這台裝置的鑰匙</b><small>移除後要重新貼上才能修改</small></div></button>
+    <a class="row" id="a-data" target="_blank" rel="noopener"><div><b>直接編輯資料檔</b><small>要登入 GitHub，可修改節次時間</small></div></a>
+    <button class="row" id="b-forget" hidden><div><b class="bad">移除這台裝置的鑰匙</b><small id="forget-t"></small></div></button>
+    </details>
     </div>
     </div>
   </section>
@@ -323,29 +324,43 @@ const KINDS={
   extras:{title:'單次課程',hint:'只上一天的課，例如補課',sort:x=>x.date+x.start,text:x=>[x.name,`${md(x.date)} ${x.start}-${x.end}${x.room?'，'+x.room:''}`],fields:[['name','課名'],['room','教室','text'],['date','日期','date'],['start','開始','time'],['end','結束','time']]},
   exams:{title:'大考',hint:'期中考週、期末考週',sort:e=>e.start,text:e=>[e.name,`${md(e.start)}到 ${md(e.end)}`],fields:[['name','名稱'],['start','開始','date'],['end','結束','date']]},
   holidays:{title:'放假日',hint:'這天不會顯示課程',sort:h=>h.date,text:h=>[h.name,md(h.date)],fields:[['name','名稱'],['date','日期','date']],check:(h,rest)=>rest.some(o=>o.date==h.date)&&'這一天已經有放假日了。'},
-  events:{title:'學校日程',hint:'選課、退選、開學',sort:e=>e.start,text:e=>[e.name,md(e.start)+(e.end>e.start?`到 ${md(e.end)}`:'')],fields:[['name','名稱'],['start','開始','date'],['end','結束','date']]},
+  events:{title:'學校行事曆',hint:'選課、退選、開學',sort:e=>e.start,text:e=>[e.name,md(e.start)+(e.end>e.start?`到 ${md(e.end)}`:'')],fields:[['name','名稱'],['start','開始','date'],['end','結束','date']]},
   terms:{title:'學期',hint:'開學日和結束日',sort:t=>t.start,text:t=>[t.name,`${md(t.start)}到 ${md(t.end)}`],fields:[['name','名稱'],['start','開始','date'],['end','結束','date']],
     check:(t,rest)=>rest.some(o=>o.name==t.name)?'已經有同名的學期了。':rest.some(o=>o.start<=t.end&&t.start<=o.end)&&'日期和別的學期重疊了。'},
 };
 const same=(a,b)=>JSON.stringify(a)==JSON.stringify(b);
-let edit,sec=''; // sec：後台正在看哪一類，空的就是選單
+let edit,sec='',cday=0; // sec：後台正在看哪一類，空的就是選單；cday：課程正在看星期幾
+const startOf=(k,o)=>o.date||o.start,gone=o=>(o.date||o.end)<S.today;
+// 選單上每一類的小字：正在進行的，或接下來最近的一筆
+function soon(k){
+  const l=S[k].filter(o=>!gone(o)).sort((a,b)=>startOf(k,a)<startOf(k,b)?-1:1),on=l.find(o=>startOf(k,o)<=S.today),nx=l.find(o=>startOf(k,o)>S.today);
+  if(k=='events'?!nx&&on:on)return on.end>S.today&&!on.date?`現在是 ${on.name}，到 ${md(on.end)}`:`今天：${on.name}`;
+  return nx?`接下來：${md(startOf(k,nx))}${nx.name}`:KINDS[k].hint;
+}
+const FORGET='移除後要重新貼上才能修改';
 function drawAdmin(){
   $('setup').hidden=!!key;
   $('lists').hidden=$('b-renew').hidden=$('b-forget').hidden=$('q-save').hidden=!key;
   $('q-go').hidden=$('q-help').hidden=!!key;
   if(!key)sec='';
-  $('tools').hidden=!!sec;
+  $('tools').hidden=!!sec;$('forget-t').textContent=FORGET;
+  $('renew-by').textContent=S.updated?`${md(plus(S.updated.slice(0,10),59))}前按一次就好，太久沒更新會停止通知`:'太久沒更新，GitHub 會停止通知';
   const K=KINDS[sec];
   if(!K){
-    $('lists').innerHTML='<h2>想改什麼？</h2><button class="row go" data-v="exam"><div><b>小考和功課</b><small>新增、完成或移除</small></div></button>'+
-      Object.entries(KINDS).map(([k,K])=>`<button class="row go" data-sec="${k}"><div><b>${K.title}</b><small>${K.hint}</small></div></button>`).join('');return}
+    const row=(attr,t,sub)=>`<button class="row go" ${attr}><div><b>${t}</b><small>${esc(sub)}</small></div></button>`,of=k=>row(`data-sec="${k}"`,KINDS[k].title,soon(k));
+    const todo=S.quizzes.filter(q=>q.date>=S.today).sort((a,b)=>a.date<b.date?-1:1),names=new Set(S.courses.filter(c=>c.term==shown()).map(c=>c.name));
+    $('lists').innerHTML='<h2>我的課</h2>'+row('data-v="exam"','小考和功課',todo.length?`還有 ${todo.length} 件，最近是 ${md(todo[0].date)}${todo[0].course}`:'目前沒有，點這裡新增')+
+      row('data-sec="courses"','課程',names.size?`${shown()} 有 ${names.size} 門課`:KINDS.courses.hint)+of('extras')+
+      '<h2>學校的日期</h2>'+['exams','holidays','events','terms'].map(of).join('');return}
   const item=(o,sub)=>{const[a,b]=K.text(o);return`<button class="row go" data-edit="${sec}" data-i="${S[sec].indexOf(o)}"><div><b>${esc(a)}</b><small>${esc(sub||b)}</small></div></button>`};
   let body;
   if(sec=='courses')body=`<div class="days terms" aria-label="學期">${byStart().map(t=>`<button data-term="${esc(t.name)}" aria-pressed="${t.name==shown()}">${esc(t.name)}</button>`).join('')}</div>`+
-    (DAYS.map(([d,name])=>[name,ofDay(d)]).filter(([,l])=>l.length).map(([name,l])=>`<h3>${name}</h3>`+l.map(c=>item(c,[per(c.start).start?per(c.start).start+'–'+per(c.end).end:nums(c),c.room,c.teacher&&c.teacher+'老師'].filter(Boolean).join('，'))).join('')).join('')||'<p style="margin-top:24px">這學期還沒有課程。</p>');
+    `<div class="days terms" aria-label="星期">${DAYS.filter(([d])=>d<6||ofDay(d).length).map(([d,name])=>`<button data-cday="${d}" aria-pressed="${d==cday}">${name}</button>`).join('')}</div>`+
+    (ofDay(cday).map(c=>item(c,[per(c.start).start?per(c.start).start+'–'+per(c.end).end:nums(c),c.room,c.teacher&&c.teacher+'老師'].filter(Boolean).join('，'))).join('')||`<p style="margin-top:24px">週${W[cday-1]}沒有課。</p>`);
   else{
-    const old=o=>(o.date||o.end)<S.today,past=S[sec].filter(old);
-    body=(S[sec].filter(o=>!old(o)).map(o=>item(o)).join('')||'<p>沒有接下來的資料。</p>')+(past.length?`<details><summary>已經過去的 ${past.length} 筆</summary>${past.map(o=>item(o)).join('')}</details>`:'');
+    const past=S[sec].filter(gone).reverse(),next=S[sec].filter(o=>!gone(o));let head='';
+    const group=o=>{const d=startOf(sec,o);return d<=S.today?o.date?'今天':'現在':(d.slice(0,4)==S.today.slice(0,4)?'':d.slice(0,4)+' 年 ')+ +d.slice(5,7)+' 月'};
+    body=(next.map(o=>{const g=group(o),h=g==head?'':`<h3>${g}</h3>`;head=g;return h+item(o)}).join('')||'<p>沒有接下來的資料。</p>')+(past.length?`<details><summary>已經過去的 ${past.length} 筆</summary>${past.map(o=>item(o)).join('')}</details>`:'');
   }
   $('lists').innerHTML=`<button class="back" data-sec="">‹ 回後台選單</button><div class="top" style="margin-top:4px"><h2>${K.title}</h2><button class="b" data-add="${sec}">新增</button></div><p class="soft">點一筆就能修改或刪除。</p>${body}`;
 }
@@ -354,7 +369,7 @@ function openEdit(kind,old){
   $('d-title').textContent=(old?'修改':'新增')+K.title;
   document.querySelectorAll('#f-edit label').forEach(l=>l.remove());
   $('d-err').insertAdjacentHTML('beforebegin',K.fields.map(([f,label,t])=>{
-    const v=old?.[f]??(f=='term'?shown():''),need=f=='room'||f=='teacher'?'':'required';
+    const v=old?.[f]??(f=='term'?shown():f=='day'?cday:''),need=f=='room'||f=='teacher'?'':'required';
     return typeof t=='function'?`<label>${label}<select name="${f}">${t().map(([x,n])=>`<option value="${x}"${x===v?' selected':''}>${esc(n)}</option>`).join('')}</select></label>`
       :`<label${t?'':' class="w"'}>${label}<input name="${f}" type="${t||'text'}" maxlength="60" value="${esc(v)}" ${need}></label>`}).join(''));
   $('d-err').textContent='';$('d-del').hidden=!old;$('d-del').textContent='刪除';
@@ -376,6 +391,7 @@ async function commit(b,next){
       d[kind].splice(i,1,...next?[next]:[]);
       d[kind].sort((a,b)=>K.sort(a)<K.sort(b)?-1:1);
     }));
+    if(next&&kind=='courses'){cday=next.day;pick=next.term;render()} // 改到別天的課，畫面跟著過去
     $('dlg').close();fail('');done(`已${verb}：${name}`);scrollTo(0,0);
   }catch(x){$('d-err').textContent=x.message}
 }
@@ -401,7 +417,7 @@ $('f-key').onsubmit=async e=>{
   }catch(x){key='';fail(x.message)}
   if(S)render();scrollTo(0,0);
 };
-$('b-forget').onclick=()=>{key='';try{delete localStorage.githubKey}catch{}render();fail('');done('已移除這台裝置的鑰匙。');scrollTo(0,0)};
+$('b-forget').onclick=()=>{if($('forget-t').textContent==FORGET)return $('forget-t').textContent='確定要移除嗎？再按一次就移除';key='';try{delete localStorage.githubKey}catch{}render();fail('');done('已移除這台裝置的鑰匙。');scrollTo(0,0)};
 if(repo){$('a-data').href=GH+'/edit/main/data.json';$('a-test').href=GH+'/actions/workflows/notify.yml';$('k-repo').textContent=repo.split('/')[1];
   $('a-key').href='https://github.com/settings/personal-access-tokens/new?'+new URLSearchParams({name:'課表後台',target_name:owner,expires_in:'365',contents:'write',issues:'write'})}
 
@@ -413,7 +429,8 @@ document.addEventListener('click',e=>{
   const b=e.target.closest('button'),d=b?.dataset;if(!d||!S)return;
   if(d.kind){$('q-kind').value=d.kind;return link()}
   if(d.term){pick=d.term;return render()}
-  if(d.sec!=null){sec=d.sec;fail('');done('');render();return scrollTo(0,0)}
+  if(d.cday){cday=+d.cday;return render()}
+  if(d.sec!=null){if(d.sec=='courses')cday=today()>5?1:today();sec=d.sec;fail('');done('');render();return scrollTo(0,0)}
   if(d.add)return openEdit(d.add);
   if(d.edit)return openEdit(d.edit,S[d.edit][d.i]);
   if(d.quiz){
