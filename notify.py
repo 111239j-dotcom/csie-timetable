@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""每天早上 6 點的課表通知，由 GitHub Actions 執行。只用 Python 標準函式庫。
+"""課表通知，由 GitHub Actions 執行。只用 Python 標準函式庫。
+每天早上 6 點的通知由 Cloudflare 傳（worker/worker.js），這裡是備用：6:10 以後還沒傳才補傳。
+新增小考和功課的確認、手動測試也是這裡傳的。
 有設定 LINE_TOKEN 就傳到 LINE，否則傳到 ntfy。
 
   python3 notify.py                       排定今天早上 6 點的通知
@@ -19,6 +21,7 @@ import uuid
 from pathlib import Path
 
 SEND_AT = dt.time(6, 0)      # 通知時間（台北）
+BACKUP_AT = dt.time(6, 10)   # Cloudflare 沒傳的話，這時候補傳
 GIVE_UP = dt.time(12, 0)     # GitHub 延遲到中午以後就不補送
 COUNTDOWN_DAYS = 14          # 大考幾天前開始倒數
 TAIPEI = dt.timezone(dt.timedelta(hours=8))
@@ -207,7 +210,16 @@ def expiry_warning(now):
     idle = (now - pushed).days
     if idle < 50:
         return ""
-    return f"\n\nGitHub 排程約 {max(0, 60 - idle)} 天後會停止。打開課表的「後台」，按「延長每日通知」就好。"
+    return f"\n\n備用通知和新增後的確認，約 {max(0, 60 - idle)} 天後會停止。打開課表的「後台」，按「延長備用通知」就好。"
+
+
+def cloudflare_sent(now):
+    """問 Cloudflare 今天傳過了沒。問不到就當作沒有，同一個編號 LINE 也不會重複傳。"""
+    url = os.environ.get("WORKER_URL")
+    try:
+        return bool(url) and request(url + "/sent").strip() == now.date().isoformat()
+    except (OSError, ValueError):
+        return False
 
 
 def daily(data, now):
@@ -217,10 +229,12 @@ def daily(data, now):
     warning = expiry_warning(now)
     if not worth and not warning:
         return "今天沒課也沒考試，不送通知"
-    at = dt.datetime.combine(now.date(), SEND_AT, TAIPEI)
+    at = dt.datetime.combine(now.date(), BACKUP_AT if os.environ.get("LINE_TOKEN") else SEND_AT, TAIPEI)
     if os.environ.get("LINE_TOKEN"):
-        # LINE 不能預約，所以等到 6 點，再讀一次最新的小考
+        # LINE 不能預約，所以先等到 6:10，再讀一次最新的小考
         time.sleep(max(0, (at - now).total_seconds()))
+        if cloudflare_sent(now):
+            return "Cloudflare 已經傳過了，不用補傳"
         title, body, _ = build_message(data, quizzes(), now.date())
         key = uuid.uuid5(uuid.NAMESPACE_URL, f"{REPO}/{now.date()}")
         return send_line(title, body + warning, key)

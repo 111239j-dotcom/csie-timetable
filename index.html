@@ -100,7 +100,7 @@ dialog{width:min(480px,calc(100vw - 24px));border:0;border-radius:18px;padding:2
     <div id="tools">
     <h2>每天早上 6 點的通知</h2>
     <a class="row go" id="a-test" target="_blank" rel="noopener"><div><b>現在傳一則試試</b><small>到 GitHub 按 Run workflow，用 1 則額度</small></div></a>
-    <button class="row go" id="b-renew" hidden><div><b>延長每日通知</b><small id="renew-by"></small></div></button>
+    <button class="row go" id="b-renew" hidden><div><b>延長備用通知</b><small id="renew-by"></small></div></button>
     <details><summary>其他設定</summary>
     <button class="row" id="b-logout"><div><b>登出後台</b><small>下次要重新輸入密碼，鑰匙會留在這台裝置</small></div></button>
     <a class="row" id="a-data" target="_blank" rel="noopener"><div><b>直接編輯資料檔</b><small>要登入 GitHub，可修改節次時間</small></div></a>
@@ -344,7 +344,7 @@ function drawAdmin(){
   $('q-go').hidden=$('q-help').hidden=!!key;
   if(!key)sec='';
   $('tools').hidden=!!sec;$('forget-t').textContent=FORGET;
-  $('renew-by').textContent=S.updated?`${md(plus(S.updated.slice(0,10),59))}前按一次就好，太久沒更新會停止通知`:'太久沒更新，GitHub 會停止通知';
+  $('renew-by').textContent=S.updated?`${md(plus(S.updated.slice(0,10),59))}前按一次，備用的通知才不會停`:'太久沒更新，GitHub 會停掉備用的通知';
   const K=KINDS[sec];
   if(!K){
     const row=(attr,t,sub)=>`<button class="row go" ${attr}><div><b>${t}</b><small>${esc(sub)}</small></div></button>`,of=k=>row(`data-sec="${k}"`,KINDS[k].title,soon(k));
@@ -405,7 +405,7 @@ $('f-edit').onsubmit=e=>{
 };
 $('d-cancel').onclick=()=>$('dlg').close();
 $('d-del').onclick=e=>{if(e.target.textContent=='刪除')e.target.textContent='確定刪除';else commit(e.target,null)};
-const renew=()=>change('延長每日通知',()=>{});
+const renew=()=>change('延長備用通知',()=>{});
 $('b-renew').onclick=e=>busy(e.currentTarget,renew).then(()=>{fail('');done('已延長，60 天內不會停掉。');scrollTo(0,0)},x=>{fail(x.message);scrollTo(0,0)});
 $('f-key').onsubmit=async e=>{
   e.preventDefault();key=$('key').value.trim();$('key').value='';

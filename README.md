@@ -1,6 +1,6 @@
 # 虎科大課表
 
-手機課表網頁，加上每天早上 6 點的 LINE 或 ntfy 通知。用 GitHub Pages 和 GitHub Actions 執行，不需要主機。
+手機課表網頁，加上每天早上 6 點的 LINE 或 ntfy 通知。用 GitHub Pages、GitHub Actions 和 Cloudflare Workers 執行，不需要主機。
 
 ## 設定
 
@@ -22,10 +22,11 @@
 
 ## 通知
 
-- 每天台北時間 00:17、01:47、03:17 各執行一次，06:00 送達，同一天只會傳一則。
+- 每天台北時間 06:00 由 Cloudflare Worker（`worker/`）傳到 LINE，06:05 再檢查一次。GitHub Actions 是備用，06:10 以後發現還沒傳才補傳，同一天只會傳一則。
+- 沒有設定 Worker 時，刪掉 `notify.yml` 的 `WORKER_URL`，只靠 GitHub Actions 也能傳，但常會晚好幾個小時。
 - 傳到 LINE：建立 LINE 官方帳號、開啟 Messaging API，把 channel access token 存成 `LINE_TOKEN`，再把官方帳號加為好友。設定後就不會再傳到 ntfy。官方帳號的所有好友都會收到通知。
 - 每天都會通知，內容有當天的課、考試、功課和學校行事曆（進行中的，加上下一個）。`events` 沒有接下來的日程時，沒課的日子就不通知；有小考、功課、大考週，或大考倒數 14、7、3、1 天時仍會通知。
-- 專案 60 天沒有新的提交，GitHub 會停掉排程。快到期時通知會提醒，在後台按「延長每日通知」就能延長。
+- 專案 60 天沒有新的提交，GitHub 會停掉備用通知和新增後的確認。快到期時通知會提醒，在後台按「延長備用通知」就能延長。
 - 如果常出現 429 錯誤（ntfy 限制流量），可以註冊免費的 ntfy 帳號，把 access token 存成 `NTFY_TOKEN`。
 
 ## 資料來源
