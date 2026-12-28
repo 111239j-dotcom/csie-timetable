@@ -1,9 +1,10 @@
 name: 每日課表通知
 
 on:
-  schedule: # UTC 時間。GitHub 常會延遲，所以台北 03:17 和 04:47 各執行一次，等到 06:00 才傳
+  schedule: # UTC 時間。GitHub 常會延遲，有時晚 3 個多小時，所以台北 00:17、01:47、03:17 各執行一次，等到 06:00 才傳
+    - cron: "17 16 * * *"
+    - cron: "47 17 * * *"
     - cron: "17 19 * * *"
-    - cron: "47 20 * * *"
   issues: # 新增小考或功課後，馬上傳確認
     types: [opened]
   workflow_dispatch: # 手動按 Run workflow 會立刻傳一則測試通知
@@ -16,7 +17,7 @@ jobs:
   notify:
     if: github.event_name != 'issues' || github.event.issue.user.login == github.repository_owner # 別人開的不理
     runs-on: ubuntu-latest
-    timeout-minutes: 200
+    timeout-minutes: 355 # 最早 00:17 開始等到 06:00 要 343 分鐘，GitHub 上限是 360
     steps:
       - uses: actions/checkout@v5
       - run: python3 notify.py ${{ github.event_name == 'workflow_dispatch' && '--test' || github.event_name == 'issues' && '--added' || '' }}
