@@ -90,6 +90,27 @@ def merge_classes(courses, weekday):
     return out
 
 
+def school_lines(data, day):
+    """每天都講一下學校日程：進行中的全部，加上接下來最近的一天。"""
+    now, later = [], []
+    short = lambda d: f"{int(d[5:7])}/{int(d[8:])}"
+    for e in sorted(data.get("events", []), key=lambda e: (e["start"], e["end"])):
+        start, end = ((dt.date.fromisoformat(e[k]) - day).days for k in ("start", "end"))
+        if start > 0:
+            if not later or later[0][0] == e["start"]:  # 同一天開始的一起列
+                left = "明天" if start == 1 else f"還有 {start} 天"
+                later.append((e["start"], f"・{short(e['start'])} {e['name']}（{left}）"))
+        elif end >= 0:
+            if e["start"] == e["end"]:
+                text = "今天"
+            elif end < 2:
+                text = ("今天", "明天")[end] + "最後一天"
+            else:
+                text = ("今天開始，" if start == 0 else "") + f"到 {short(e['end'])}，還有 {end} 天"
+            now.append(f"・{e['name']}（{text}）")
+    return now + [t for _, t in later]
+
+
 def build_message(data, quiz_list, day):
     """回傳 (標題, 內容, 是否值得通知)。"""
     iso, tomorrow = day.isoformat(), (day + dt.timedelta(days=1)).isoformat()
@@ -121,12 +142,13 @@ def build_message(data, quiz_list, day):
         elif 0 < left <= COUNTDOWN_DAYS:
             alerts.append(f"{e['name']}還有 {left} 天")
             worth = worth or left in (1, 3, 7, 14)
+    school = school_lines(data, day)
 
     title = f"{day.month}/{day.day} 週{WEEKDAYS[day.weekday()]}："
     count = len(classes) + len(extras)
     title += f"{count} 門課" if count else "沒有課"
-    body = "\n".join(lines + ([""] + alerts if alerts else []) + ["", "有新的小考或功課嗎？點這裡新增。"])
-    return title, body, worth
+    body = "\n".join(lines + ([""] + alerts if alerts else []) + (["", "學校行事曆"] + school if school else []) + ["", "有新的小考或功課嗎？點這裡新增。"])
+    return title, body, worth or bool(school)  # 有學校日程就每天都傳，放假也一樣
 
 
 # ---------- 送出 ----------

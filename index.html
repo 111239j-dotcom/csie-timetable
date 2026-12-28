@@ -70,6 +70,8 @@ dialog{width:min(480px,calc(100vw - 24px));border:0;border-radius:18px;padding:2
     </form>
     <p class="soft" id="q-help">會打開已填好的 GitHub 頁面，按綠色的送出按鈕就完成。內容是公開的。</p>
     <h2>接下來的考試和功課</h2><div id="upcoming"></div>
+    <h2 id="calendar">學校行事曆</h2><div id="events"></div>
+    <a class="row" href="https://www.nfu.edu.tw/zh_tw/nfu_calendar" target="_blank" rel="noopener"><div><b>虎科大完整行事曆</b><small>打開學校網站，日期以學校公告為準</small></div></a>
   </section>
   <section id="v-admin" hidden>
     <form id="f-lock"><label class="w">後台密碼<input type="password" id="pw" autocomplete="current-password" required></label><button class="b w">進入後台</button></form>
@@ -150,7 +152,7 @@ async function change(message,edit){
   edit(data);data.updated=new Date().toISOString();
   const bytes=new TextEncoder().encode(dump(data));
   await api('/contents/data.json','PUT',{message,sha,branch:'main',content:btoa(Array.from(bytes,b=>String.fromCharCode(b)).join(''))});
-  S={...data,quizzes:S.quizzes};render();
+  S={extras:[],events:[],...data,quizzes:S.quizzes};render();
 }
 async function busy(b,work){
   b.disabled=true;
@@ -165,7 +167,7 @@ async function load(){
     if(!r.ok)throw 0;
     data=await r.json();
   }
-  S={extras:[],...data,quizzes:S?.quizzes||[]};fail(bad);render();
+  S={extras:[],events:[],...data,quizzes:S?.quizzes||[]};fail(bad);render();
   if(!repo||bad)return;
   try{
     S.quizzes=(await api('/issues?state=open&per_page=100')).map(quiz).filter(Boolean);render();
@@ -202,6 +204,8 @@ function render(){
     for(const q of S.quizzes){const n=diff(S.today,q.date);if(n==0||n==1)al.push(`${n?'明天':'今天'}${q.hw?'要交':q.kind}：${q.course}${q.note?`（${q.note}）`:''}`)}
     const e=S.exams.filter(e=>e.end>=S.today).sort((a,b)=>a.start<b.start?-1:1)[0];
     if(e)al.push(e.start<=S.today?`${e.name}進行中`:`${e.name}還有 ${diff(S.today,e.start)} 天`);
+    // 最上面只在頭尾提醒，完整的在「考試功課」那一頁
+    for(const e of S.events){const a=diff(S.today,e.start),b=diff(S.today,e.end),t=a==b?['今天：','明天：'][a]:a==0?`今天開始，到 ${md(e.end)}：`:b==1?'明天最後一天：':'';if(t)al.push(t+e.name)}
   }
   $('alerts').innerHTML=al.map(a=>`<li>${esc(a)}</li>`).join('');
   drawTable();drawExams();drawAdmin();
@@ -236,6 +240,8 @@ function drawExams(){
   const all=[...S.quizzes.map(q=>({...q,name:q.course+' '+q.kind,start:q.date,end:q.date})),...S.exams].filter(e=>e.hw||e.end>=S.today).sort((a,b)=>a.start<b.start?-1:1);
   $('upcoming').innerHTML=all.map(e=>{const n=diff(S.today,e.start);
     return`<div class="row"><div><b>${esc(e.name)}</b><small>${md(e.start)}${e.end>e.start?' 到 '+md(e.end):''}${e.note?'，'+esc(e.note):''}</small></div><span class="left">${n>0?`${n} 天後`:e.end>e.start?'進行中':n?'逾期':e.hw?'今天交':'今天'}</span>${!e.n?'':key?`<button class="x" data-quiz="${e.n}">${e.hw?'完成':'移除'}</button>`:`<a class="x e" target="_blank" rel="noopener" href="${esc(GH)}/issues/${e.n}">打開</a>`}</div>`}).join('')||'<p>目前沒有考試或功課。</p>';
+  $('events').innerHTML=S.events.filter(e=>e.end>=S.today).sort((a,b)=>a.start<b.start?-1:1).map(e=>{const n=diff(S.today,e.start);
+    return`<div class="row"><div><b>${esc(e.name)}</b><small>${md(e.start)}${e.end>e.start?' 到 '+md(e.end):''}</small></div><span class="left">${n>0?`${n} 天後`:e.end>e.start?'進行中':'今天'}</span></div>`}).join('')||'<p>目前沒有學校日程。</p>';
 }
 // 小考和功課都存成 GitHub issue，用不同的欄位名稱區分
 function entry(){
@@ -274,6 +280,7 @@ const KINDS={
   extras:{title:'單次課程',sort:x=>x.date+x.start,text:x=>[x.name,`${md(x.date)} ${x.start}-${x.end}${x.room?'，'+x.room:''}`],fields:[['name','課名'],['room','教室'],['date','日期','date'],['start','開始','time'],['end','結束','time']]},
   exams:{title:'大考',sort:e=>e.start,text:e=>[e.name,`${md(e.start)}到 ${md(e.end)}`],fields:[['name','名稱'],['start','開始','date'],['end','結束','date']]},
   holidays:{title:'放假日',sort:h=>h.date,text:h=>[h.name,md(h.date)],fields:[['name','名稱'],['date','日期','date']],check:(h,rest)=>rest.some(o=>o.date==h.date)&&'這一天已經有放假日了。'},
+  events:{title:'學校日程',sort:e=>e.start,text:e=>[e.name,md(e.start)+(e.end>e.start?`到 ${md(e.end)}`:'')],fields:[['name','名稱'],['start','開始','date'],['end','結束','date']]},
   terms:{title:'學期',sort:t=>t.start,text:t=>[t.name,`${md(t.start)}到 ${md(t.end)}`],fields:[['name','名稱'],['start','開始','date'],['end','結束','date']],
     check:(t,rest)=>rest.some(o=>o.name==t.name)?'已經有同名的學期了。':rest.some(o=>o.start<=t.end&&t.start<=o.end)&&'日期和別的學期重疊了。'},
 };
@@ -358,12 +365,12 @@ document.addEventListener('click',e=>{
   else if(d.d){day=+d.d;render()}
 });
 const today=()=>wd(taipei().slice(0,10));
-// 給 LINE 選單使用：#today 今天的課，#week 整週，#quiz 新增小考，#hw 新增功課
-const route=()=>{const h=location.hash.slice(1);view=['exam','quiz','hw'].includes(h)?'exam':h=='admin'?h:'table';if(h=='quiz'||h=='hw'){$('q-kind').value=h;link()}if(h=='today')day=today();if(h=='week')day=0};
+// 給 LINE 選單使用：#today 今天的課，#week 整週，#quiz 新增小考，#hw 新增功課，#calendar 學校行事曆
+const route=()=>{const h=location.hash.slice(1);view=['exam','quiz','hw','calendar'].includes(h)?'exam':h=='admin'?h:'table';if(h=='quiz'||h=='hw'){$('q-kind').value=h;link()}if(h=='today')day=today();if(h=='week')day=0};
 addEventListener('hashchange',()=>{route();if(S)render()});
 setInterval(()=>{if(S&&view=='table')render()},60000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
-day=today()>5?0:today();route();refresh();
+day=today()>5?0:today();route();refresh().then(()=>{if(location.hash=='#calendar')$('calendar').scrollIntoView()});
 }
 </script>
 </body>
