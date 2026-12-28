@@ -39,6 +39,8 @@ th small{display:block;font-size:11px;font-weight:400}
 td{border-radius:8px;height:54px;padding:4px;text-align:center;font-size:13px;line-height:1.25;overflow-wrap:anywhere;background:var(--field)}
 td.on{background:var(--c);font-weight:600}td small{display:block;font-size:11px;font-weight:400;color:inherit}
 #v-admin form{margin-top:24px}
+.go::after{content:"›";color:var(--soft);font-size:24px;line-height:1}.back{min-height:44px;margin:12px 0 0;padding:0;border:0;background:none;color:var(--act);font-weight:600}
+#lists h3{font-size:15px;margin:22px 0 0;color:var(--soft)}details{margin-top:24px}summary{min-height:44px;display:flex;align-items:center;color:var(--act);font-weight:600;cursor:pointer}
 form{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 8px}form>.w{grid-column:1/-1}
 label{display:block;font-size:14px;color:var(--soft)}
 input:not([type=checkbox]),select{display:block;width:100%;min-height:46px;margin-top:4px;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--field);color:var(--ink);font-size:16px;appearance:none;-webkit-appearance:none}
@@ -85,15 +87,18 @@ dialog{width:min(480px,calc(100vw - 24px));border:0;border-radius:18px;padding:2
         <li>按最下面的 Generate token，複製那串文字，貼到這裡。</li>
       </ol>
       <form id="f-key"><label class="w">鑰匙<input type="password" id="key" autocomplete="off" required></label><button class="b w">儲存鑰匙</button></form>
-      <p class="soft">鑰匙等同密碼，只會存在這支手機的這個瀏覽器裡，不要傳給別人。</p>
+      <p class="soft">鑰匙等同密碼，只會存在這台裝置的這個瀏覽器裡，不要傳給別人。</p>
     </div>
     <div id="lists" hidden></div>
-    <h2>其他</h2>
+    <div id="tools">
+    <h2>每日通知</h2>
     <button class="row" id="b-renew" hidden><div><b>延長每日通知</b><small>GitHub 會停掉 60 天沒更新的專案，按一下就重新計算</small></div></button>
     <a class="row" id="a-test" target="_blank" rel="noopener"><div><b>傳送測試通知</b><small>要登入 GitHub，打開後按 Run workflow</small></div></a>
+    <h2>這台裝置</h2>
     <a class="row" id="a-data" target="_blank" rel="noopener"><div><b>直接編輯資料檔</b><small>要登入 GitHub，可修改節次時間</small></div></a>
-    <button class="row" id="b-logout"><div><b>登出後台</b><small>下次要重新輸入密碼，鑰匙會留在這支手機</small></div></button>
-    <button class="row" id="b-forget" hidden><div><b>移除這支手機的鑰匙</b><small>移除後要重新貼上才能修改</small></div></button>
+    <button class="row" id="b-logout"><div><b>登出後台</b><small>下次要重新輸入密碼，鑰匙會留在這台裝置</small></div></button>
+    <button class="row" id="b-forget" hidden><div><b>移除這台裝置的鑰匙</b><small>移除後要重新貼上才能修改</small></div></button>
+    </div>
     </div>
   </section>
 </main>
@@ -129,7 +134,7 @@ function quiz(i){
   const hw=!!f.繳交,date=f.繳交||f.日期;
   if(f.科目&&/^\d{4}-\d\d-\d\d$/.test(date)&&!isNaN(parse(date)))return{course:f.科目,date,note:(hw?f.內容:f.範圍)||'',n:+i.number,hw,kind:hw?'功課':['期中考','期末考'].includes(f.類型)?f.類型:'小考'};
 }
-// ---------- 用這支手機的鑰匙讀寫 GitHub ----------
+// ---------- 用這台裝置的鑰匙讀寫 GitHub ----------
 async function api(path,method='GET',body){
   let r;
   try{r=await fetch(API+path,{method,cache:'no-store',headers:{Accept:'application/vnd.github+json',...key&&{Authorization:'Bearer '+key}},body:body&&JSON.stringify(body)})}
@@ -274,24 +279,37 @@ $('f-quiz').onsubmit=async e=>{
 // ---------- 後台表單 ----------
 const DAYS=[...W].map((w,i)=>[i+1,'週'+w]);
 const KINDS={
-  courses:{title:'課程',sort:c=>`${c.term} ${c.day*100+c.start}`,text:c=>[c.name,`${c.term} 週${W[c.day-1]} ${nums(c)}${c.room?'，'+c.room:''}${c.teacher?'，'+c.teacher:''}`],
-    fields:[['name','課名'],['term','學期',()=>byStart().map(t=>[t.name,t.name])],['room','教室'],['teacher','老師'],['day','星期',()=>DAYS],['start','從第幾節',()=>S.periods.map(p=>[p.n,`第 ${p.n} 節 ${p.start}`])],['end','到第幾節',()=>S.periods.map(p=>[p.n,`第 ${p.n} 節 ${p.end}`])]],
+  courses:{title:'課程',hint:'每週固定的課、教室、老師',sort:c=>`${c.term} ${c.day*100+c.start}`,text:c=>[c.name,`${c.term} 週${W[c.day-1]} ${nums(c)}${c.room?'，'+c.room:''}${c.teacher?'，'+c.teacher:''}`],
+    fields:[['name','課名'],['term','學期',()=>byStart().map(t=>[t.name,t.name])],['day','星期',()=>DAYS],['room','教室','text'],['teacher','老師','text'],['start','從第幾節',()=>S.periods.map(p=>[p.n,`第 ${p.n} 節 ${p.start}`])],['end','到第幾節',()=>S.periods.map(p=>[p.n,`第 ${p.n} 節 ${p.end}`])]],
     check:(c,rest)=>{const h=rest.find(o=>o.term==c.term&&o.day==c.day&&o.start<=c.end&&c.start<=o.end);return h&&`這個時間已經有「${h.name}」。`}},
-  extras:{title:'單次課程',sort:x=>x.date+x.start,text:x=>[x.name,`${md(x.date)} ${x.start}-${x.end}${x.room?'，'+x.room:''}`],fields:[['name','課名'],['room','教室'],['date','日期','date'],['start','開始','time'],['end','結束','time']]},
-  exams:{title:'大考',sort:e=>e.start,text:e=>[e.name,`${md(e.start)}到 ${md(e.end)}`],fields:[['name','名稱'],['start','開始','date'],['end','結束','date']]},
-  holidays:{title:'放假日',sort:h=>h.date,text:h=>[h.name,md(h.date)],fields:[['name','名稱'],['date','日期','date']],check:(h,rest)=>rest.some(o=>o.date==h.date)&&'這一天已經有放假日了。'},
-  events:{title:'學校日程',sort:e=>e.start,text:e=>[e.name,md(e.start)+(e.end>e.start?`到 ${md(e.end)}`:'')],fields:[['name','名稱'],['start','開始','date'],['end','結束','date']]},
-  terms:{title:'學期',sort:t=>t.start,text:t=>[t.name,`${md(t.start)}到 ${md(t.end)}`],fields:[['name','名稱'],['start','開始','date'],['end','結束','date']],
+  extras:{title:'單次課程',hint:'只上一天的課，例如補課',sort:x=>x.date+x.start,text:x=>[x.name,`${md(x.date)} ${x.start}-${x.end}${x.room?'，'+x.room:''}`],fields:[['name','課名'],['room','教室','text'],['date','日期','date'],['start','開始','time'],['end','結束','time']]},
+  exams:{title:'大考',hint:'期中考週、期末考週',sort:e=>e.start,text:e=>[e.name,`${md(e.start)}到 ${md(e.end)}`],fields:[['name','名稱'],['start','開始','date'],['end','結束','date']]},
+  holidays:{title:'放假日',hint:'這天不會顯示課程',sort:h=>h.date,text:h=>[h.name,md(h.date)],fields:[['name','名稱'],['date','日期','date']],check:(h,rest)=>rest.some(o=>o.date==h.date)&&'這一天已經有放假日了。'},
+  events:{title:'學校日程',hint:'選課、退選、開學',sort:e=>e.start,text:e=>[e.name,md(e.start)+(e.end>e.start?`到 ${md(e.end)}`:'')],fields:[['name','名稱'],['start','開始','date'],['end','結束','date']]},
+  terms:{title:'學期',hint:'開學日和結束日',sort:t=>t.start,text:t=>[t.name,`${md(t.start)}到 ${md(t.end)}`],fields:[['name','名稱'],['start','開始','date'],['end','結束','date']],
     check:(t,rest)=>rest.some(o=>o.name==t.name)?'已經有同名的學期了。':rest.some(o=>o.start<=t.end&&t.start<=o.end)&&'日期和別的學期重疊了。'},
 };
 const same=(a,b)=>JSON.stringify(a)==JSON.stringify(b);
-let edit;
+let edit,sec=''; // sec：後台正在看哪一類，空的就是選單
 function drawAdmin(){
   $('setup').hidden=!!key;
   $('lists').hidden=$('b-renew').hidden=$('b-forget').hidden=$('q-save').hidden=!key;
   $('q-go').hidden=$('q-help').hidden=!!key;
-  $('lists').innerHTML=Object.entries(KINDS).map(([k,K])=>`<div class="top"><h2>${K.title}</h2><button class="b alt" data-add="${k}">新增${K.title}</button></div>`+
-    S[k].map((o,i)=>{const[a,b]=K.text(o);return`<div class="row"><div><b>${esc(a)}</b><small>${esc(b)}</small></div><button class="x e" data-edit="${k}" data-i="${i}" aria-label="修改 ${esc(a)} ${esc(b)}">修改</button></div>`}).join('')).join('');
+  if(!key)sec='';
+  $('tools').hidden=!!sec;
+  const K=KINDS[sec];
+  if(!K){
+    $('lists').innerHTML='<h2>想改什麼？</h2><button class="row go" data-v="exam"><div><b>小考和功課</b><small>新增、完成或移除</small></div></button>'+
+      Object.entries(KINDS).map(([k,K])=>`<button class="row go" data-sec="${k}"><div><b>${K.title}</b><small>${K.hint}</small></div></button>`).join('');return}
+  const item=(o,sub)=>{const[a,b]=K.text(o);return`<button class="row go" data-edit="${sec}" data-i="${S[sec].indexOf(o)}"><div><b>${esc(a)}</b><small>${esc(sub||b)}</small></div></button>`};
+  let body;
+  if(sec=='courses')body=`<div class="days terms" aria-label="學期">${byStart().map(t=>`<button data-term="${esc(t.name)}" aria-pressed="${t.name==shown()}">${esc(t.name)}</button>`).join('')}</div>`+
+    (DAYS.map(([d,name])=>[name,ofDay(d)]).filter(([,l])=>l.length).map(([name,l])=>`<h3>${name}</h3>`+l.map(c=>item(c,[per(c.start).start?per(c.start).start+'–'+per(c.end).end:nums(c),c.room,c.teacher&&c.teacher+'老師'].filter(Boolean).join('，'))).join('')).join('')||'<p style="margin-top:24px">這學期還沒有課程。</p>');
+  else{
+    const old=o=>(o.date||o.end)<S.today,past=S[sec].filter(old);
+    body=(S[sec].filter(o=>!old(o)).map(o=>item(o)).join('')||'<p>沒有接下來的資料。</p>')+(past.length?`<details><summary>已經過去的 ${past.length} 筆</summary>${past.map(o=>item(o)).join('')}</details>`:'');
+  }
+  $('lists').innerHTML=`<button class="back" data-sec="">‹ 回後台選單</button><div class="top" style="margin-top:4px"><h2>${K.title}</h2><button class="b" data-add="${sec}">新增</button></div><p class="soft">點一筆就能修改或刪除。</p>${body}`;
 }
 function openEdit(kind,old){
   const K=KINDS[kind];edit={kind,old};
@@ -345,7 +363,7 @@ $('f-key').onsubmit=async e=>{
   }catch(x){key='';fail(x.message)}
   if(S)render();scrollTo(0,0);
 };
-$('b-forget').onclick=()=>{key='';try{delete localStorage.githubKey}catch{}render();fail('');done('已移除這支手機的鑰匙。');scrollTo(0,0)};
+$('b-forget').onclick=()=>{key='';try{delete localStorage.githubKey}catch{}render();fail('');done('已移除這台裝置的鑰匙。');scrollTo(0,0)};
 if(repo){$('a-data').href=GH+'/edit/main/data.json';$('a-test').href=GH+'/actions/workflows/notify.yml';$('k-repo').textContent=repo.split('/')[1];
   $('a-key').href='https://github.com/settings/personal-access-tokens/new?'+new URLSearchParams({name:'課表後台',target_name:owner,expires_in:'365',contents:'write',issues:'write'})}
 
@@ -356,12 +374,13 @@ try{if(localStorage.admin)unlock()}catch{}
 document.addEventListener('click',e=>{
   const b=e.target.closest('button'),d=b?.dataset;if(!d||!S)return;
   if(d.term){pick=d.term;return render()}
+  if(d.sec!=null){sec=d.sec;fail('');done('');render();return scrollTo(0,0)}
   if(d.add)return openEdit(d.add);
   if(d.edit)return openEdit(d.edit,S[d.edit][d.i]);
   if(d.quiz){
     if(!b.textContent.startsWith('確定'))return b.textContent='確定'+b.textContent;
     busy(b,()=>api('/issues/'+d.quiz,'PATCH',{state:'closed'})).then(()=>{S.quizzes=S.quizzes.filter(q=>q.n!=d.quiz);render();fail('');done('已移除。')},x=>fail(x.message));return}
-  if(d.v){view=d.v;fail('');done('');history.replaceState(null,'','#'+view);render();scrollTo(0,0)}
+  if(d.v){view=d.v;sec='';fail('');done('');history.replaceState(null,'','#'+view);render();scrollTo(0,0)}
   else if(d.d){day=+d.d;render()}
 });
 const today=()=>wd(taipei().slice(0,10));
