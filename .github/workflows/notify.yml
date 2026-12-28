@@ -1,8 +1,7 @@
 name: 每日課表通知
 
 on:
-  schedule: # UTC 時間。GitHub 常會延遲，有時晚 3 個多小時，所以台北 00:17、01:47、03:17 各執行一次，等到 06:00 才傳
-    - cron: "17 16 * * *"
+  schedule: # 備用：早上 6 點由 Cloudflare 傳，沒傳成功才由這裡在 06:10 以後補傳。這是 UTC 時間，台北是 01:47 和 03:17，GitHub 常晚好幾個小時
     - cron: "47 17 * * *"
     - cron: "17 19 * * *"
   issues: # 新增小考或功課後，馬上傳確認
@@ -17,11 +16,12 @@ jobs:
   notify:
     if: github.event_name != 'issues' || github.event.issue.user.login == github.repository_owner # 別人開的不理
     runs-on: ubuntu-latest
-    timeout-minutes: 355 # 最早 00:17 開始等到 06:00 要 343 分鐘，GitHub 上限是 360
+    timeout-minutes: 300 # 最早 01:47 開始，等到 06:10 要 263 分鐘
     steps:
       - uses: actions/checkout@v5
       - run: python3 notify.py ${{ github.event_name == 'workflow_dispatch' && '--test' || github.event_name == 'issues' && '--added' || '' }}
         env:
+          WORKER_URL: https://csie-line-ai.111239j.workers.dev
           LINE_TOKEN: ${{ secrets.LINE_TOKEN }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
