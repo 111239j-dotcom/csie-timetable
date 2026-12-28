@@ -1,4 +1,5 @@
-// LINE 上的課表 AI，跑在 Cloudflare Workers 免費版。
+// LINE 上的課表 AI 和每天早上 6 點的通知，跑在 Cloudflare Workers 免費版。
+// 通知的時間在 wrangler.jsonc 的 crons，內容在下面的 notice()。
 // 課表和日期都由程式算好，AI 只負責聽懂問題和回答；新增、修改、移除前一定先問過本人。
 
 // ========== 想改 AI 的個性或模型，改這裡 ==========
@@ -14,7 +15,7 @@ const REMEMBER = 6; // 記得最近幾次對話，超過 30 分鐘就忘掉
 
 const LINE = 'https://api.line.me';
 const W = '日一二三四五六';
-const HELP = '你可以這樣問我：\n・明天有什麼課？\n・星期三第一節在哪間教室？\n・微積分是哪個老師？\n・最近有什麼考試？\n・什麼時候可以退選？\n\n也可以直接新增：\n・下週三晚上7點考微積分第三章\n・星期五要交國文作業\n\n記錯了也可以改：\n・微積分改成星期四考\n・國文作業不用交了\n\n打「行事曆」可以看學校日程，打「用量」可以看 AI 還剩多少。';
+const HELP = '你可以這樣問我：\n・明天有什麼課？\n・星期三第一節在哪間教室？\n・微積分是哪個老師？\n・最近有什麼考試？\n・什麼時候可以退選？\n\n也可以直接新增：\n・下週三晚上7點考微積分第三章\n・星期五要交國文作業\n\n記錯了也可以改：\n・微積分改成星期四考\n・國文作業不用交了\n\n打「行事曆」可以看學校行事曆，打「通知」可以看今天早上 6 點的通知，打「用量」可以看 AI 還剩多少。';
 
 // ---------- 日期（都用台北時間的 YYYY-MM-DD 字串） ----------
 export const today = (now = Date.now()) => new Date(now + 8 * 36e5).toISOString().slice(0, 10);
@@ -178,6 +179,87 @@ async function load(env) {
   return { data, items };
 }
 
+// ---------- 每天早上 6 點的通知 ----------
+// 內容要和 notify.py 的 build_message() 一樣，改了這裡，那邊也要改
+const COUNTDOWN = 14; // 大考幾天前開始倒數
+const short = d => `${+d.slice(5, 7)}/${+d.slice(8)}`;
+function schoolLines(data, d) {
+  const now = [], later = [];
+  for (const e of [...(data.events || [])].sort((a, b) => a.start + a.end < b.start + b.end ? -1 : 1)) {
+    const start = gap(d, e.start), end = gap(d, e.end);
+    if (start > 0) {
+      if (!later.length || later[0].start === e.start) later.push({ start: e.start, t: `・${short(e.start)} ${e.name}（${start === 1 ? '明天' : `還有 ${start} 天`}）` });
+    } else if (end >= 0) now.push(`・${e.name}（${e.start === e.end ? '今天' : end < 2 ? ['今天', '明天'][end] + '最後一天' : `${start === 0 ? '今天開始，' : ''}到 ${short(e.end)}，還有 ${end} 天`}）`);
+  }
+  return [...now, ...later.map(x => x.t)];
+}
+// 沒有值得講的就回傳 null
+export function notice(data, items, d) {
+  const holiday = data.holidays.find(h => h.date === d), at = n => data.periods.find(p => p.n === n);
+  const slots = holiday ? [] : merged(data, termOf(data, d)?.name, dow(d) || 7).map(c => {
+    const a = at(c.start).start, b = at(c.end).end;
+    return { a, b, t: a && b ? `${a}-${b}` : `第 ${c.start === c.end ? c.start : `${c.start}-${c.end}`} 節`, name: c.name, info: [c.room, c.teacher && c.teacher + '老師'] };
+  });
+  for (const x of data.extras || []) if (x.date === d) slots.push({ a: x.start, b: x.end, t: `${x.start}-${x.end}`, name: x.name, info: [x.room, '只有今天'] });
+  if (slots.every(s => s.a)) slots.sort((x, y) => x.a < y.a ? -1 : x.a > y.a ? 1 : 0);
+  const lines = slots.flatMap(s => [`${s.t} ${s.name}`, ...(s.info.some(Boolean) ? ['　' + s.info.filter(Boolean).join(' ')] : [])]);
+
+  const alerts = [];
+  let worth = slots.length > 0;
+  for (const [label, when] of [['今天', d], ['明天', plus(d, 1)]]) for (const q of items || []) if (q.date === when) {
+    const note = !q.hw && q.note.endsWith(q.kind) ? q.note.slice(0, -q.kind.length).trim() : q.note.trim(); // 前面已經寫了期末考，不重複
+    alerts.push(`${label}${q.hw ? '要交' : q.kind}：${q.course}${note && `（${note}）`}`);
+    worth = true;
+  }
+  if (!items) alerts.push('（現在讀不到小考和功課，請打開課表看）');
+  for (const e of [...data.exams].sort((a, b) => a.start < b.start ? -1 : 1)) {
+    const left = gap(d, e.start);
+    if (left <= 0 && d <= e.end) { alerts.push(`${e.name}進行中，到 ${e.end.slice(5).replace('-', '/')}`); worth = true; }
+    else if (left > 0 && left <= COUNTDOWN) { alerts.push(`${e.name}還有 ${left} 天`); worth ||= [1, 3, 7, 14].includes(left); }
+  }
+  const school = schoolLines(data, d);
+  if (!worth && !school.length) return null;
+
+  // 最重要的放前面：手機跳出通知時只看得到開頭幾行
+  const last = slots.reduce((m, s) => s.b > m ? s.b : m, '');
+  const title = `${md(d)}：` + (slots.length ? `${slots.length} 門課${slots.every(s => s.a && s.b) ? `，${slots[0].a} 到 ${last}` : ''}` : holiday ? `放假，${holiday.name}` : '今天沒有課');
+  const parts = [['考試和功課', alerts], ['今天的課', lines], ['學校行事曆', school]].filter(([, l]) => l.length).map(([n, l]) => `【${n}】\n${l.join('\n')}`);
+  return `${title}\n\n${[...parts, '看清單或新增考試、功課：'].join('\n\n')}`;
+}
+// 同一天的編號都一樣，LINE 收到第二次會回 409，不會再傳一次。算法和 notify.py 的 uuid5 相同
+export async function dayKey(repo, d) {
+  const space = Uint8Array.from('6ba7b8119dad11d180b400c04fd430c8'.match(/../g), h => parseInt(h, 16));
+  const b = new Uint8Array(await crypto.subtle.digest('SHA-1', new Uint8Array([...space, ...new TextEncoder().encode(`${repo}/${d}`)]))).slice(0, 16);
+  b[6] = b[6] & 15 | 80; b[8] = b[8] & 63 | 128;
+  return [...b].map(x => x.toString(16).padStart(2, '0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-');
+}
+// 專案 60 天沒更新，GitHub 會停掉備用通知和新增後的確認，所以提前提醒
+async function expiry(env, d) {
+  const idle = await get(`https://api.github.com/repos/${env.REPO}`, env.GITHUB_KEY).then(r => gap(today(Date.parse(r.pushed_at)), d)).catch(() => 0);
+  return idle < 50 ? '' : `\n\n備用通知和新增後的確認，約 ${Math.max(0, 60 - idle)} 天後會停止。打開課表的「後台」，按「延長備用通知」就好。`;
+}
+const SENT = '0-sent'; // 記住最後一次是哪一天傳的，GitHub 的備用通知會來查
+export async function morning(env, d = today(), wait = 15000) {
+  if (await env.USAGE?.get(SENT) === d) return '今天傳過了';
+  for (let i = 0; ; i++) try {
+    const { data, items } = await load(env);
+    if (!items && i < 2) throw Error('讀不到小考和功課');
+    const text = notice(data, items, d);
+    if (!text) return '今天沒有要通知的';
+    const r = await fetch(LINE + '/v2/bot/message/broadcast', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + await lineToken(env), 'Content-Type': 'application/json', 'X-Line-Retry-Key': await dayKey(env.REPO, d) },
+      body: JSON.stringify({ messages: [say(`${text}\n${site(env)}#exam${await expiry(env, d)}`)] }),
+    });
+    if (!r.ok && r.status !== 409) throw Error(`LINE ${r.status} ${await r.text()}`);
+    await env.USAGE?.put(SENT, d).catch(e => console.error('sent', e.message));
+    return '通知已傳到 LINE';
+  } catch (e) {
+    console.error('morning', e.message);
+    if (i >= 3) throw e;
+    await new Promise(ok => setTimeout(ok, wait));
+  }
+}
+
 // ---------- AI ----------
 export function readJson(out) {
   let t = out?.choices?.[0]?.message?.content ?? out?.response ?? '';
@@ -332,6 +414,7 @@ export async function answer(env, e, now = today(), token = '', history = []) {
   }
   if (/^(小考|功課|作業|考試|期中考|期末考)$/.test(word)) return say(dueText(data, items, now));
   if (/^(學校)?(行事曆|日程)$/.test(word)) return say(`學校行事曆\n\n${calendarText(data, now, 12) || '目前沒有資料。'}\n\n完整的在這裡：\n${site(env)}#calendar`);
+  if (word === '通知') return say(notice(data, items, now) || '今天沒有要通知的。');
   if (/^(說明|幫助|help|你好|嗨|hi)$/i.test(word)) return say(HELP);
   let r;
   try { r = await ask(env, prompt(data, items, now, history), text); }
@@ -366,12 +449,15 @@ async function line(token, path, body) {
   const r = await fetch(LINE + path, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!r.ok) console.error(path, r.status, await r.text());
 }
+// 15 分鐘就失效的臨時 token，不用另外保存長期的
+async function lineToken(env) {
+  const t = await fetch(LINE + '/oauth2/v3/token', { method: 'POST', body: new URLSearchParams({ grant_type: 'client_credentials', client_id: env.CHANNEL_ID, client_secret: env.LINE_SECRET }) });
+  if (!t.ok) throw Error('token ' + t.status);
+  return (await t.json()).access_token;
+}
 async function handle(env, e) {
   if (!e.replyToken || e.source?.type !== 'user' || !(e.type === 'message' || e.type === 'postback')) return;
-  // 15 分鐘就失效的臨時 token，不用另外保存長期的
-  const t = await fetch(LINE + '/oauth2/v3/token', { method: 'POST', body: new URLSearchParams({ grant_type: 'client_credentials', client_id: env.CHANNEL_ID, client_secret: env.LINE_SECRET }) });
-  if (!t.ok) return console.error('token', t.status);
-  const { access_token } = await t.json(), user = e.source.userId;
+  const access_token = await lineToken(env), user = e.source.userId;
   let message;
   if (!env.OWNER_ID) message = say(`還差一步：把下面這串存成 OWNER_ID\n${user}`);
   else if (user !== env.OWNER_ID) message = say('這是私人的課表小幫手，只有主人能用。');
@@ -387,6 +473,7 @@ async function handle(env, e) {
 
 export default {
   async fetch(req, env, ctx) {
+    if (new URL(req.url).pathname === '/sent') return new Response(await env.USAGE?.get(SENT) || '還沒傳過');
     if (req.method !== 'POST') return new Response('課表 AI 運作中');
     const body = await req.arrayBuffer();
     if (!env.LINE_SECRET || !await signed(env.LINE_SECRET, body, req.headers.get('x-line-signature') || '')) return new Response('bad signature', { status: 401 });
@@ -394,4 +481,6 @@ export default {
     ctx.waitUntil(Promise.all(events.map(e => handle(env, e).catch(x => console.error(x.message)))));
     return new Response('ok');
   },
+  // 時間到了 Cloudflare 會自己執行這裡
+  async scheduled(event, env) { console.log(await morning(env, today(event.scheduledTime))); },
 };
