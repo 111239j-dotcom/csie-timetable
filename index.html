@@ -228,7 +228,7 @@ function drawTable(){
   $('v-table').innerHTML=pickTerm+(list.map(c=>{
     const a=per(c.start).start,b=per(c.end).end;let k='',tag='';
     if(live&&a&&b){if(t>b)k='past';else if(t>=a){k='now';tag='，上課中'}else if(!next){next=true;tag='，下一堂'}}
-    return`<div class="cls ${k}"><time>${a||`第${c.start}節`}<small>${b}</small></time><div><b>${esc(c.name)}</b><small>${c.room?esc(c.room)+'，':''}${nums(c)}${tag}</small></div></div>`}).join('')||`<p style="margin-top:24px">週${W[day-1]}沒有課。</p>`)+once(more);
+    return`<div class="cls ${k}"><time>${a||`第${c.start}節`}<small>${b}</small></time><div><b>${esc(c.name)}</b><small>${c.room?esc(c.room)+'，':''}${c.teacher?esc(c.teacher)+'老師，':''}${nums(c)}${tag}</small></div></div>`}).join('')||`<p style="margin-top:24px">週${W[day-1]}沒有課。</p>`)+once(more);
 }
 
 function drawExams(){
@@ -274,8 +274,8 @@ $('f-quiz').onsubmit=async e=>{
 // ---------- 後台表單 ----------
 const DAYS=[...W].map((w,i)=>[i+1,'週'+w]);
 const KINDS={
-  courses:{title:'課程',sort:c=>`${c.term} ${c.day*100+c.start}`,text:c=>[c.name,`${c.term} 週${W[c.day-1]} ${nums(c)}${c.room?'，'+c.room:''}`],
-    fields:[['name','課名'],['term','學期',()=>byStart().map(t=>[t.name,t.name])],['room','教室'],['day','星期',()=>DAYS],['start','從第幾節',()=>S.periods.map(p=>[p.n,`第 ${p.n} 節 ${p.start}`])],['end','到第幾節',()=>S.periods.map(p=>[p.n,`第 ${p.n} 節 ${p.end}`])]],
+  courses:{title:'課程',sort:c=>`${c.term} ${c.day*100+c.start}`,text:c=>[c.name,`${c.term} 週${W[c.day-1]} ${nums(c)}${c.room?'，'+c.room:''}${c.teacher?'，'+c.teacher:''}`],
+    fields:[['name','課名'],['term','學期',()=>byStart().map(t=>[t.name,t.name])],['room','教室'],['teacher','老師'],['day','星期',()=>DAYS],['start','從第幾節',()=>S.periods.map(p=>[p.n,`第 ${p.n} 節 ${p.start}`])],['end','到第幾節',()=>S.periods.map(p=>[p.n,`第 ${p.n} 節 ${p.end}`])]],
     check:(c,rest)=>{const h=rest.find(o=>o.term==c.term&&o.day==c.day&&o.start<=c.end&&c.start<=o.end);return h&&`這個時間已經有「${h.name}」。`}},
   extras:{title:'單次課程',sort:x=>x.date+x.start,text:x=>[x.name,`${md(x.date)} ${x.start}-${x.end}${x.room?'，'+x.room:''}`],fields:[['name','課名'],['room','教室'],['date','日期','date'],['start','開始','time'],['end','結束','time']]},
   exams:{title:'大考',sort:e=>e.start,text:e=>[e.name,`${md(e.start)}到 ${md(e.end)}`],fields:[['name','名稱'],['start','開始','date'],['end','結束','date']]},
@@ -298,7 +298,7 @@ function openEdit(kind,old){
   $('d-title').textContent=(old?'修改':'新增')+K.title;
   document.querySelectorAll('#f-edit label').forEach(l=>l.remove());
   $('d-err').insertAdjacentHTML('beforebegin',K.fields.map(([f,label,t])=>{
-    const v=old?.[f]??(f=='term'?shown():''),need=f=='room'?'':'required';
+    const v=old?.[f]??(f=='term'?shown():''),need=f=='room'||f=='teacher'?'':'required';
     return typeof t=='function'?`<label>${label}<select name="${f}">${t().map(([x,n])=>`<option value="${x}"${x===v?' selected':''}>${esc(n)}</option>`).join('')}</select></label>`
       :`<label${t?'':' class="w"'}>${label}<input name="${f}" type="${t||'text'}" maxlength="60" value="${esc(v)}" ${need}></label>`}).join(''));
   $('d-err').textContent='';$('d-del').hidden=!old;$('d-del').textContent='刪除';

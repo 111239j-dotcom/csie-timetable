@@ -122,7 +122,7 @@ def build_message(data, quiz_list, day):
     def when(c):  # 還沒填上課時間的節次，改寫第幾節
         a, b = periods[c["start"]]["start"], periods[c["end"]]["end"]
         return f"{a}-{b}" if a and b else f"第 {c['start']} 節" if c["start"] == c["end"] else f"第 {c['start']}-{c['end']} 節"
-    lines = [f"{when(c)} {c['name']} {c['room']}".strip() for c in classes]
+    lines = [f"{when(c)} {c['name']} {c['room']} {c.get('teacher', '')}".replace("  ", " ").strip() for c in classes]
     extras = sorted((x for x in data.get("extras", []) if x["date"] == iso), key=lambda x: x["start"])  # 只上這一天的課
     lines += [f"{x['start']}-{x['end']} {x['name']} {x['room']}".strip() for x in extras]
     if not lines:
