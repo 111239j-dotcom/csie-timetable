@@ -14,7 +14,7 @@ const REMEMBER = 6; // 記得最近幾次對話，超過 30 分鐘就忘掉
 
 const LINE = 'https://api.line.me';
 const W = '日一二三四五六';
-const HELP = '你可以這樣問我：\n・明天有什麼課？\n・星期三第一節在哪間教室？\n・最近有什麼考試？\n・什麼時候可以退選？\n\n也可以直接新增：\n・下週三晚上7點考微積分第三章\n・星期五要交國文作業\n\n記錯了也可以改：\n・微積分改成星期四考\n・國文作業不用交了\n\n打「行事曆」可以看學校日程，打「用量」可以看 AI 還剩多少。';
+const HELP = '你可以這樣問我：\n・明天有什麼課？\n・星期三第一節在哪間教室？\n・微積分是哪個老師？\n・最近有什麼考試？\n・什麼時候可以退選？\n\n也可以直接新增：\n・下週三晚上7點考微積分第三章\n・星期五要交國文作業\n\n記錯了也可以改：\n・微積分改成星期四考\n・國文作業不用交了\n\n打「行事曆」可以看學校日程，打「用量」可以看 AI 還剩多少。';
 
 // ---------- 日期（都用台北時間的 YYYY-MM-DD 字串） ----------
 export const today = (now = Date.now()) => new Date(now + 8 * 36e5).toISOString().slice(0, 10);
@@ -46,7 +46,7 @@ function merged(data, term, weekday) {
 }
 const clock = (data, c) => { const at = n => data.periods.find(p => p.n === n); return at(c.start).start && at(c.end).end ? `${at(c.start).start}-${at(c.end).end}` : ''; };
 function classes(data, term, weekday) {
-  return merged(data, term, weekday).map(c => `${clock(data, c) && clock(data, c) + ' '}${c.name}${c.room && ' ' + c.room}（第${c.start === c.end ? c.start : c.start + '-' + c.end}節）`);
+  return merged(data, term, weekday).map(c => `${clock(data, c) && clock(data, c) + ' '}${c.name}${c.room && ' ' + c.room}${c.teacher ? ` ${c.teacher}老師` : ''}（第${c.start === c.end ? c.start : c.start + '-' + c.end}節）`);
 }
 
 // 只上某一天的課，例如補課
