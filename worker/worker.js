@@ -14,7 +14,7 @@ const REMEMBER = 6; // 記得最近幾次對話，超過 30 分鐘就忘掉
 
 const LINE = 'https://api.line.me';
 const W = '日一二三四五六';
-const HELP = '你可以這樣問我：\n・明天有什麼課？\n・星期三第一節在哪間教室？\n・最近有什麼考試？\n\n也可以直接新增：\n・下週三晚上7點考微積分第三章\n・星期五要交國文作業\n\n記錯了也可以改：\n・微積分改成星期四考\n・國文作業不用交了\n\n打「用量」可以看 AI 還剩多少。';
+const HELP = '你可以這樣問我：\n・明天有什麼課？\n・星期三第一節在哪間教室？\n・最近有什麼考試？\n・什麼時候可以退選？\n\n也可以直接新增：\n・下週三晚上7點考微積分第三章\n・星期五要交國文作業\n\n記錯了也可以改：\n・微積分改成星期四考\n・國文作業不用交了\n\n打「行事曆」可以看學校日程，打「用量」可以看 AI 還剩多少。';
 
 // ---------- 日期（都用台北時間的 YYYY-MM-DD 字串） ----------
 export const today = (now = Date.now()) => new Date(now + 8 * 36e5).toISOString().slice(0, 10);
@@ -86,6 +86,16 @@ export function dueText(data, items, now, ids) {
   return lines.join('\n') || '目前沒有考試或功課。';
 }
 
+// 學校行事曆：日程、大考、放假日
+export function calendarText(data, now, max = 99) {
+  const all = [...(data.events || []), ...data.exams, ...data.holidays.map(h => ({ name: h.name + '（放假）', start: h.date, end: h.date }))]
+    .filter(e => e.end >= now).sort((a, b) => a.start < b.start ? -1 : 1);
+  return all.slice(0, max).map(e => {
+    const n = gap(now, e.start);
+    return `${md(e.start)}${e.end > e.start ? `到 ${md(e.end)}` : ''} ${e.name}，${n > 0 ? `還有 ${n} 天` : e.end > e.start ? '進行中' : '就是今天'}`;
+  }).join('\n');
+}
+
 const weekText = (data, term) => [1, 2, 3, 4, 5, 6, 7].map(n => [n, classes(data, term, n)]).filter(([, l]) => l.length)
   .map(([n, l]) => `星期${W[n % 7]}\n${l.join('\n')}`).join('\n\n');
 
@@ -112,6 +122,9 @@ ${termsLeft(data, now).map(t => `【${t.name} 學期的整週課表，${t.start}
 
 【考試、小考和功課】（有編號的是使用者自己記的，可以改）
 ${dueText(data, items, now, true)}
+
+【學校行事曆】（不能用 change 修改，要改請他打開後台）
+${calendarText(data, now) || '（沒有資料）'}
 
 【可以用的科目】${termsLeft(data, now).map(t => `${t.name}：${names(data, t.start).join('、')}`).join('\n')}
 
@@ -317,7 +330,8 @@ export async function answer(env, e, now = today(), token = '', history = []) {
     const t = termsLeft(data, now)[0];
     return say(t ? `${t.name} 課表${t.start > now ? `（${md(t.start)} 開始）` : ''}\n\n${weekText(data, t.name)}${extras(data, d => d >= now).map(x => `\n\n${md(x.date)}\n${extraText(x)}`).join('')}` : '還沒有輸入課表。');
   }
-  if (/^(小考|功課|作業|考試|期中考|期末考|行事曆)$/.test(word)) return say(dueText(data, items, now));
+  if (/^(小考|功課|作業|考試|期中考|期末考)$/.test(word)) return say(dueText(data, items, now));
+  if (/^(學校)?(行事曆|日程)$/.test(word)) return say(`學校行事曆\n\n${calendarText(data, now, 12) || '目前沒有資料。'}\n\n完整的在這裡：\n${site(env)}#calendar`);
   if (/^(說明|幫助|help|你好|嗨|hi)$/i.test(word)) return say(HELP);
   let r;
   try { r = await ask(env, prompt(data, items, now, history), text); }
