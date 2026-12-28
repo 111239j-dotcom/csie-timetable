@@ -119,20 +119,29 @@ def build_message(data, quiz_list, day):
     term = next((t["name"] for t in data["terms"] if t["start"] <= iso <= t["end"]), None)
     courses = [c for c in data["courses"] if c["term"] == term]  # 每學期各用各的課表
     classes = merge_classes(courses, day.isoweekday()) if not holiday else []
-    def when(c):  # 還沒填上課時間的節次，改寫第幾節
+    slots = []  # (開始, 結束, 時間文字, 課名, 教室和老師)
+    for c in classes:
         a, b = periods[c["start"]]["start"], periods[c["end"]]["end"]
-        return f"{a}-{b}" if a and b else f"第 {c['start']} 節" if c["start"] == c["end"] else f"第 {c['start']}-{c['end']} 節"
-    lines = [f"{when(c)} {c['name']} {c['room']} {c.get('teacher', '')}".replace("  ", " ").strip() for c in classes]
-    extras = sorted((x for x in data.get("extras", []) if x["date"] == iso), key=lambda x: x["start"])  # 只上這一天的課
-    lines += [f"{x['start']}-{x['end']} {x['name']} {x['room']}".strip() for x in extras]
-    if not lines:
-        lines = [f"今天放假：{holiday}" if holiday else "今天沒有課"]
+        nums = f"第 {c['start']} 節" if c["start"] == c["end"] else f"第 {c['start']}-{c['end']} 節"
+        info = [c["room"], c["teacher"] + "老師" if c.get("teacher") else ""]
+        slots.append((a, b, f"{a}-{b}" if a and b else nums, c["name"], info))  # 還沒填時間的節次，改寫第幾節
+    for x in data.get("extras", []):  # 只上這一天的課
+        if x["date"] == iso:
+            slots.append((x["start"], x["end"], f"{x['start']}-{x['end']}", x["name"], [x["room"], "只有今天"]))
+    if all(s[0] for s in slots):
+        slots.sort(key=lambda s: s[0])
+    lines = []
+    for _, _, time_text, name, info in slots:  # 一門課兩行，手機上比較不會折行
+        lines.append(f"{time_text} {name}")
+        if any(info):
+            lines.append("　" + " ".join(filter(None, info)))
 
-    alerts, worth = [], bool(classes or extras)
+    alerts, worth = [], bool(slots)
     for label, when in (("今天", iso), ("明天", tomorrow)):
         for q in quiz_list:
             if q["date"] == when:
-                alerts.append(f"{label}{'要交' if q['hw'] else q['kind']}：{q['course']}" + (f"（{q['note']}）" if q["note"] else ""))
+                note = q["note"] if q["hw"] else q["note"].removesuffix(q["kind"]).strip()  # 前面已經寫了期末考，不重複
+                alerts.append(f"{label}{'要交' if q['hw'] else q['kind']}：{q['course']}" + (f"（{note}）" if note else ""))
                 worth = True
     for e in sorted(data["exams"], key=lambda e: e["start"]):
         left = (dt.date.fromisoformat(e["start"]) - day).days
@@ -144,10 +153,16 @@ def build_message(data, quiz_list, day):
             worth = worth or left in (1, 3, 7, 14)
     school = school_lines(data, day)
 
-    title = f"{day.month}/{day.day} 週{WEEKDAYS[day.weekday()]}："
-    count = len(classes) + len(extras)
-    title += f"{count} 門課" if count else "沒有課"
-    body = "\n".join(lines + ([""] + alerts if alerts else []) + (["", "學校行事曆"] + school if school else []) + ["", "有新的小考或功課嗎？點這裡新增。"])
+    # 最重要的放前面：手機跳出通知時只看得到開頭幾行
+    title = f"{day.month}/{day.day}（{WEEKDAYS[day.weekday()]}）："
+    if slots:
+        title += f"{len(slots)} 門課"
+        if all(s[0] and s[1] for s in slots):
+            title += f"，{slots[0][0]} 到 {max(s[1] for s in slots)}"
+    else:
+        title += f"放假，{holiday}" if holiday else "今天沒有課"
+    parts = [("考試和功課", alerts), ("今天的課", lines), ("學校行事曆", school)]
+    body = "\n\n".join([f"【{name}】\n" + "\n".join(rows) for name, rows in parts if rows] + ["看清單或新增考試、功課："])
     return title, body, worth or bool(school)  # 有學校日程就每天都傳，放假也一樣
 
 
