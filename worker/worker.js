@@ -1,6 +1,6 @@
 // LINE 上的課表 AI 和每天早上 6 點的通知，跑在 Cloudflare Workers 免費版。
 // 通知的時間在 wrangler.jsonc 的 crons，內容在下面的 notice()。
-// 課表和日期都由程式算好，AI 只負責聽懂問題和回答；新增、修改、移除前一定先問過本人。
+// 課表和日期都由程式算好，AI 只負責聽懂問題和回答；停課、新增、修改、移除前一定先問過本人。
 
 // ========== 想改 AI 的個性或模型，改這裡 ==========
 const STYLE = '用繁體中文，像同學聊天一樣簡短，最多五行。不要用 Markdown 符號。';
@@ -15,7 +15,7 @@ const REMEMBER = 6; // 記得最近幾次對話，超過 30 分鐘就忘掉
 
 const LINE = 'https://api.line.me';
 const W = '日一二三四五六';
-const HELP = '你可以這樣問我：\n・明天有什麼課？\n・星期三第一節在哪間教室？\n・微積分是哪個老師？\n・最近有什麼考試？\n・什麼時候可以退選？\n\n也可以直接新增：\n・下週三晚上7點考微積分第三章\n・星期五要交國文作業\n\n記錯了也可以改：\n・微積分改成星期四考\n・國文作業不用交了\n\n打「行事曆」可以看學校行事曆，打「通知」可以看今天早上 6 點的通知，打「用量」可以看 AI 還剩多少。';
+const HELP = '你可以這樣問我：\n・明天有什麼課？\n・星期三第一節在哪間教室？\n・微積分是哪個老師？\n・最近有什麼考試？\n・什麼時候可以退選？\n\n也可以直接新增：\n・下週三晚上7點考微積分第三章\n・星期五要交國文作業\n\n記錯了也可以改：\n・微積分改成星期四考\n・國文作業不用交了\n\n老師說停課也可以記：\n・下週三國文停課\n・國文沒有要停課了\n\n打「行事曆」可以看學校行事曆，打「通知」可以看今天早上 6 點的通知，打「用量」可以看 AI 還剩多少。';
 
 // ---------- 日期（都用台北時間的 YYYY-MM-DD 字串） ----------
 export const today = (now = Date.now()) => new Date(now + 8 * 36e5).toISOString().slice(0, 10);
@@ -46,16 +46,20 @@ function merged(data, term, weekday) {
   return out;
 }
 const clock = (data, c) => { const at = n => data.periods.find(p => p.n === n); return at(c.start).start && at(c.end).end ? `${at(c.start).start}-${at(c.end).end}` : ''; };
-function classes(data, term, weekday) {
-  return merged(data, term, weekday).map(c => `${clock(data, c) && clock(data, c) + ' '}${c.name}${c.room && ' ' + c.room}${c.teacher ? ` ${c.teacher}老師` : ''}（第${c.start === c.end ? c.start : c.start + '-' + c.end}節）`);
+// 停課：使用者用 LINE 記的，存在 data.offs；整天停課的科目寫「全部課程」
+const ALL = '全部課程';
+const isOff = (data, d, name) => (data.offs || []).some(o => o.date === d && (o.course === name || o.course === ALL));
+// 有給日期 d 才會標出停課
+function classes(data, term, weekday, d) {
+  return merged(data, term, weekday).map(c => `${isOff(data, d, c.name) ? '【停課】' : ''}${clock(data, c) && clock(data, c) + ' '}${c.name}${c.room && ' ' + c.room}${c.teacher ? ` ${c.teacher}老師` : ''}（第${c.start === c.end ? c.start : c.start + '-' + c.end}節）`);
 }
 
 // 只上某一天的課，例如補課
 const extras = (data, ok) => (data.extras || []).filter(x => ok(x.date)).sort((a, b) => a.date + a.start < b.date + b.start ? -1 : 1);
-const extraText = x => `${x.start}-${x.end} ${x.name}${x.room && ' ' + x.room}（只有這天）`;
+const extraText = (data, x) => `${isOff(data, x.date, x.name) ? '【停課】' : ''}${x.start}-${x.end} ${x.name}${x.room && ' ' + x.room}（只有這天）`;
 
 function dayInfo(data, d) {
-  const { note, list } = regular(data, d), more = extras(data, x => x === d).map(extraText);
+  const { note, list } = regular(data, d), more = extras(data, x => x === d).map(x => extraText(data, x));
   return more.length ? { note: '', list: [...(list.length ? list : [note]), ...more] } : { note, list };
 }
 function regular(data, d) {
@@ -64,16 +68,21 @@ function regular(data, d) {
   const term = termOf(data, d);
   if (!term) return { note: '不在學期中，沒有課', list: [] };
   if (!data.courses.some(c => c.term === term.name)) return { note: '這學期的課表沒有輸入，不知道有什麼課', list: [] };
-  const list = classes(data, term.name, dow(d) || 7);
+  const list = classes(data, term.name, dow(d) || 7, d);
   return { note: list.length ? '' : '沒有課', list };
 }
+
+// 某一天本來要上的課名，包含已經停課的
+const onDay = (data, d) => [...new Set([
+  ...(data.holidays.some(h => h.date === d) ? [] : merged(data, termOf(data, d)?.name, dow(d) || 7)), ...extras(data, x => x === d),
+].map(c => c.name))];
 
 export function dayText(data, items, d, label) {
   const { note, list } = dayInfo(data, d), due = (items || []).filter(q => q.date === d);
   const lines = [`${label ? label + ' ' : ''}${md(d)}`, ...(list.length ? list : [note])];
   for (const q of due) lines.push(`${q.hw ? '要交' : q.kind}：${q.course}${q.note ? '，' + q.note : ''}`);
   for (const e of data.exams) if (e.start <= d && d <= e.end) lines.push(`${e.name}進行中`);
-  if (!items) lines.push('（現在讀不到小考和功課）');
+  if (!items) lines.push('（現在讀不到小考、功課和停課）');
   return lines.join('\n');
 }
 
@@ -124,6 +133,9 @@ ${termsLeft(data, now).map(t => `【${t.name} 學期的整週課表，${t.start}
 【考試、小考和功課】（有編號的是使用者自己記的，可以改）
 ${dueText(data, items, now, true)}
 
+【已經記下的停課】（有編號的可以改，「全部課程」是那天整天停課）
+${(data.offs || []).filter(o => o.date >= now).map(o => `[編號 ${o.id}] ${md(o.date)} ${o.course}${o.note && '，' + o.note}`).join('\n') || '（沒有）'}
+
 【學校行事曆】（不能用 change 修改，要改請他打開後台）
 ${calendarText(data, now) || '（沒有資料）'}
 
@@ -136,13 +148,18 @@ ${history.map(h => `使用者：${h.u}\n你：${h.a}`).join('\n') || '（沒有�
 只輸出一個 JSON 物件，不要有其他文字。
 
 一、只是問問題或聊天：{"do":"answer","reply":"你的回答"}
-二、要記下、修改或移除小考和功課：{"do":"change","list":[...]}，一句話說了幾件事就放幾項，最多三項，每一項是：
+二、要記下、修改或移除小考、功課和停課：{"do":"change","list":[...]}，一句話說了幾件事就放幾項，最多三項，每一項是：
 - 新增：{"op":"add","kind":"類型","course":"科目","date":"YYYY-MM-DD","time":"時間","note":"範圍或內容"}
 - 修改：{"op":"edit","id":編號,"kind":"","date":"","time":"","note":""}，只填有要改的，其他留空字串。只能改同一科，不能換科目
 - 移除：{"op":"delete","id":編號}
 
 規則：
-- kind 只能是「小考」「期中考」「期末考」「功課」。沒說是哪種考試就寫小考；作業和報告都是功課。考試不能改成功課，要移除再新增。
+- kind 只能是「小考」「期中考」「期末考」「功課」「停課」。沒說是哪種考試就寫小考；作業和報告都是功課。考試不能改成功課，要移除再新增。
+- 某一天的某一科不用上課（停課、老師請假、不用去上課），kind 寫「停課」，用 add，就算那天那科已經有考試或功課也一樣。例如「下禮拜三的國文會停課一次」：
+  {"do":"change","list":[{"op":"add","kind":"停課","course":"國文(一)","date":"查表找到的下週三","time":"","note":""}]}
+- 整天都停課（例如颱風），course 寫「全部課程」。停課的 note 只寫原因，沒說就空字串。
+- 說停課取消了、還是要上課，就用 delete 移除那個停課的編號。停課改到別天，用 edit 改 date。
+- 只是問有沒有停課，用 answer 看上面的表回答；標【停課】的課那天不用上。
 - 同一科、同一天已經有編號時，是要修改那一項，不要重複新增。不同科目一定是另一項，要用 add。
 - 一句話提到兩科，list 就要有兩項，不可以漏掉。例如編號 7 是國文小考，使用者說「國文改成上課時間考，同一天晚上八點還有英文考試」：
   {"do":"change","list":[{"op":"edit","id":7,"kind":"","date":"","time":"class","note":""},{"op":"add","kind":"小考","course":"英文(一)","date":"那一天","time":"20:00","note":""}]}
@@ -150,7 +167,7 @@ ${history.map(h => `使用者：${h.u}\n你：${h.a}`).join('\n') || '（沒有�
 - note 只寫那一項自己的範圍或內容，不要把別科的事寫進去；沒有就空字串。
 - 日期要查上面的表，不要自己算。同一句話前面說了日期，後面沒說，就是同一天。
 - 缺少科目或日期，又不能從對話看出來，就用 answer 問清楚。
-- 你只是提出要改什麼，程式會請使用者按按鈕確認，所以不要說已經改好了。課表本身不能改，請他打開後台。`;
+- 你只是提出要改什麼，程式會請使用者按按鈕確認，所以不要說已經改好了。除了停課，課表本身不能改；補課、換教室、換時間請他打開後台。`;
 }
 
 // ---------- 讀資料 ----------
@@ -165,7 +182,8 @@ const site = env => `https://${owner(env)}.github.io/${env.REPO.split('/')[1]}/`
 const EXAM = ['小考', '期中考', '期末考'];
 export function parseIssue(env, x) {
   if (x.pull_request || x.user?.login?.toLowerCase() !== owner(env)) return null; // 別人開的不算
-  const f = Object.fromEntries([...(x.body || '').matchAll(/^(科目|類型|日期|範圍|繳交|內容)[：:][ \t]*(.*?)\s*$/gm)].map(m => [m[1], m[2]]));
+  const f = Object.fromEntries([...(x.body || '').matchAll(/^(科目|類型|日期|範圍|繳交|內容|停課|備註)[：:][ \t]*(.*?)\s*$/gm)].map(m => [m[1], m[2]]));
+  if (f['停課']) return f['科目'] && realDate(f['停課']) ? { id: x.number, course: f['科目'], date: f['停課'], note: f['備註'] || '', hw: false, off: true, kind: '停課' } : null;
   const hw = !!f['繳交'], date = f['繳交'] || f['日期'] || '';
   return f['科目'] && realDate(date) ? { id: x.number, course: f['科目'], date, note: f[hw ? '內容' : '範圍'] || '', hw, kind: hw ? '功課' : EXAM.includes(f['類型']) ? f['類型'] : '小考' } : null;
 }
@@ -176,7 +194,8 @@ async function load(env) {
     get(`https://api.github.com/repos/${env.REPO}/issues?state=open&per_page=100`, env.GITHUB_KEY)
       .then(l => l.map(x => parseIssue(env, x)).filter(Boolean)).catch(e => (console.error('issues', e.message), null)),
   ]);
-  return { data, items };
+  data.offs = (items || []).filter(q => q.off);
+  return { data, items: items && items.filter(q => !q.off) };
 }
 
 // ---------- 每天早上 6 點的通知 ----------
@@ -196,22 +215,25 @@ function schoolLines(data, d) {
 // 沒有值得講的就回傳 null
 export function notice(data, items, d) {
   const holiday = data.holidays.find(h => h.date === d), at = n => data.periods.find(p => p.n === n);
-  const slots = holiday ? [] : merged(data, termOf(data, d)?.name, dow(d) || 7).map(c => {
+  let slots = holiday ? [] : merged(data, termOf(data, d)?.name, dow(d) || 7).map(c => {
     const a = at(c.start).start, b = at(c.end).end;
     return { a, b, t: a && b ? `${a}-${b}` : `第 ${c.start === c.end ? c.start : `${c.start}-${c.end}`} 節`, name: c.name, info: [c.room, c.teacher && c.teacher + '老師'] };
   });
   for (const x of data.extras || []) if (x.date === d) slots.push({ a: x.start, b: x.end, t: `${x.start}-${x.end}`, name: x.name, info: [x.room, '只有今天'] });
+  const off = [...new Set(slots.map(s => s.name).filter(n => isOff(data, d, n)))];
+  slots = slots.filter(s => !off.includes(s.name));
   if (slots.every(s => s.a)) slots.sort((x, y) => x.a < y.a ? -1 : x.a > y.a ? 1 : 0);
   const lines = slots.flatMap(s => [`${s.t} ${s.name}`, ...(s.info.some(Boolean) ? ['　' + s.info.filter(Boolean).join(' ')] : [])]);
+  if (off.length) lines.push(`停課：${off.join('、')}`);
 
   const alerts = [];
-  let worth = slots.length > 0;
+  let worth = lines.length > 0;
   for (const [label, when] of [['今天', d], ['明天', plus(d, 1)]]) for (const q of items || []) if (q.date === when) {
     const note = !q.hw && q.note.endsWith(q.kind) ? q.note.slice(0, -q.kind.length).trim() : q.note.trim(); // 前面已經寫了期末考，不重複
     alerts.push(`${label}${q.hw ? '要交' : q.kind}：${q.course}${note && `（${note}）`}`);
     worth = true;
   }
-  if (!items) alerts.push('（現在讀不到小考和功課，請打開課表看）');
+  if (!items) alerts.push('（現在讀不到小考、功課和停課，請打開課表看）');
   for (const e of [...data.exams].sort((a, b) => a.start < b.start ? -1 : 1)) {
     const left = gap(d, e.start);
     if (left <= 0 && d <= e.end) { alerts.push(`${e.name}進行中，到 ${e.end.slice(5).replace('-', '/')}`); worth = true; }
@@ -320,18 +342,40 @@ function classTime(data, d, course) {
   return c ? clock(data, c) : '';
 }
 
+// 只說「微積分」，或 AI 挑到別學期的「微積分(二)」，都換成清單裡的
+function pickCourse(courses, wanted) {
+  const base = wanted.replace(/[(（].*/, '');
+  return courses.find(c => c === wanted) || courses.find(c => base && (c.startsWith(base) || base.startsWith(c.replace(/\(.*/, ''))));
+}
+const text = v => String(v ?? '').replace(/\s+/g, ' ').trim();
+
+// 停課要對照那一天真的有的課
+function checkOff(data, old, x, now) {
+  const date = text(x.date) || old?.date || '', wanted = text(x.course) || old?.course || '';
+  if (!realDate(date) || date < now || gap(now, date) > 365) return `${wanted}是哪一天停課？請連日期一起再說一次，例如「下週三國文停課」。`;
+  const day = onDay(data, date);
+  if (!day.length) return `${md(date)}本來就沒有課，不用記停課。`;
+  if (!wanted) return `${md(date)}是哪一科停課？\n${day.join('、')}\n整天都停課的話，請說「全部停課」。`;
+  const course = /^(全部|整天|所有)/.test(wanted) ? ALL : pickCourse(day, wanted);
+  if (!course) return `${md(date)}沒有${wanted}的課，那天有：\n${day.join('、')}`;
+  if ((data.offs || []).some(o => o.id !== old?.id && o.date === date && (o.course === course || o.course === ALL))) return `${md(date)}的${course}已經記過停課了。`;
+  return { op: old ? 'edit' : 'add', id: old?.id, kind: '停課', hw: false, off: true, course, date, note: (text(x.note) || old?.note || '').slice(0, 60) };
+}
+
 // 把 AI 說的一項檢查一遍，整理成 { op, id, kind, hw, course, date, note }；有問題就回傳要問使用者的話
 function check(data, items, x, now) {
   const old = x.op === 'add' ? null : (items || []).find(q => q.id === +x.id);
   if (x.op !== 'add' && !old) return '找不到你要改的那一項，請說清楚是哪一科、哪一天的。';
   if (x.op === 'delete') return { ...old, op: 'delete' };
-  const text = v => String(v ?? '').replace(/\s+/g, ' ').trim(), hw = old ? old.hw : text(x.kind) === '功課';
+  const off = text(x.kind) ? text(x.kind) === '停課' : !!old?.off;
+  // 停課和考試是兩件事，不能互相改，變成新增一項
+  if (old && off !== !!old.off) return check(data, items, { ...x, op: 'add', course: text(x.course) || old.course, date: text(x.date) || old.date }, now);
+  if (off) return checkOff(data, old, x, now);
+  const hw = old ? old.hw : text(x.kind) === '功課';
   const kind = hw ? '功課' : EXAM.includes(text(x.kind)) ? text(x.kind) : old?.kind || '小考';
   const date = text(x.date) || old?.date || '', wanted = text(x.course) || old?.course || '';
   const courses = names(data, realDate(date) && date >= now ? date : now);
-  // 只說「微積分」，或 AI 挑到別學期的「微積分(二)」，都換成那學期的
-  const base = wanted.replace(/[(（].*/, '');
-  const course = courses.find(c => c === wanted) || courses.find(c => base && (c.startsWith(base) || base.startsWith(c.replace(/\(.*/, ''))));
+  const course = pickCourse(courses, wanted);
   if (!course) return `是哪一科的${kind}？\n${courses.join('、')}`;
   if (!realDate(date) || date < now || gap(now, date) > 365) return `${course}的${kind}是哪一天？請連日期一起再說一次，例如「1/6 考${course}」。`;
   // 科目不同就是另一項：改成新增，原本那項留著，不然會被蓋掉
@@ -349,10 +393,11 @@ const OP = { add: '新增', edit: '改成', delete: '移除' };
 const show = q => `${OP[q.op]}${q.kind}：${q.course}\n${md(q.date)}${q.note && ' ' + q.note}`;
 function confirm(data, items, list, now) {
   const all = [];
+  items = [...(items || []), ...(data.offs || [])];
   for (const x of list.slice(0, 3)) {
     const q = check(data, items, x, now);
     if (typeof q === 'string') return say(q);
-    const old = (items || []).find(i => i.id === q.id);
+    const old = items.find(i => i.id === q.id);
     if (q.op === 'edit' && old.kind === q.kind && old.course === q.course && old.date === q.date && old.note === q.note) continue; // 沒有不一樣
     all.push(q);
   }
@@ -385,7 +430,7 @@ async function save(env, raw) {
       const kind = k === 1 ? '功課' : k || '小考', hw = kind === '功課', old = op === 'add' ? null : open.filter(x => x.number === id).map(x => parseIssue(env, x))[0];
       if (op !== 'add' && !old) { done.push('有一項已經不在了，沒有更動。'); continue; }
       if (op === 'delete') { await send(`${api}/${id}`, 'PATCH', { state: 'closed' }); done.push(show({ ...old, op }).replace('移除', '已移除')); continue; }
-      const title = `${kind}：${c} ${d}`, body = hw ? `科目：${c}\n繳交：${d}\n內容：${n}` : `科目：${c}\n${kind === '小考' ? '' : `類型：${kind}\n`}日期：${d}\n範圍：${n}`, q = { op, kind, course: c, date: d, note: n };
+      const title = `${kind}：${c} ${d}`, body = kind === '停課' ? `科目：${c}\n停課：${d}\n備註：${n}` : hw ? `科目：${c}\n繳交：${d}\n內容：${n}` : `科目：${c}\n${kind === '小考' ? '' : `類型：${kind}\n`}日期：${d}\n範圍：${n}`, q = { op, kind, course: c, date: d, note: n };
       // 連按兩次「確定」也只會有一筆
       if (op === 'add' && open.some(x => x.title === title && (x.body || '').replace(/\r/g, '').trim() === body.trim())) { done.push(`${c}這一項已經有了。`); continue; }
       await send(op === 'add' ? api : `${api}/${id}`, op === 'add' ? 'POST' : 'PATCH', { title, body });
@@ -410,7 +455,7 @@ export async function answer(env, e, now = today(), token = '', history = []) {
   if (near !== undefined) return say(dayText(data, items, plus(now, near), word));
   if (/^(課表|整週|這週|本週)$/.test(word)) {
     const t = termsLeft(data, now)[0];
-    return say(t ? `${t.name} 課表${t.start > now ? `（${md(t.start)} 開始）` : ''}\n\n${weekText(data, t.name)}${extras(data, d => d >= now).map(x => `\n\n${md(x.date)}\n${extraText(x)}`).join('')}` : '還沒有輸入課表。');
+    return say(t ? `${t.name} 課表${t.start > now ? `（${md(t.start)} 開始）` : ''}\n\n${weekText(data, t.name)}${extras(data, d => d >= now).map(x => `\n\n${md(x.date)}\n${extraText(data, x)}`).join('')}` : '還沒有輸入課表。');
   }
   if (/^(小考|功課|作業|考試|期中考|期末考)$/.test(word)) return say(dueText(data, items, now));
   if (/^(學校)?(行事曆|日程)$/.test(word)) return say(`學校行事曆\n\n${calendarText(data, now, 12) || '目前沒有資料。'}\n\n完整的在這裡：\n${site(env)}#calendar`);
