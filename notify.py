@@ -56,25 +56,36 @@ def github(path):
     return json.loads(request(f"{api}/repos/{REPO}{path}", token=os.environ.get("GITHUB_TOKEN")))
 
 
+CHANGES = ("停課", "補課", "換教室")  # 在 LINE 跟 AI 說的課程異動，整天停課的科目寫「全部課程」
+
+
 # ---------- 小考：專案主人開的 issue ----------
 def parse_quiz(issue):
     if "pull_request" in issue:
         return None
     if issue["user"]["login"].lower() != REPO.split("/")[0].lower():
         return None  # 專案是公開的，別人開的 issue 不算
-    field = dict(re.findall(r"^(科目|類型|日期|範圍|繳交|內容|停課|備註)[：:][ \t]*(.*?)\s*$", issue["body"] or "", re.M))
-    hw = bool(field.get("繳交"))  # 有「繳交」的是功課，有「停課」的是停課，其他是小考
-    off = bool(field.get("停課"))
+    field = dict(re.findall(r"^(科目|類型|日期|範圍|繳交|內容|停課|補課|換教室|直到|時間|教室|備註)[：:][ \t]*(.*?)\s*$", issue["body"] or "", re.M))
+    hw = bool(field.get("繳交"))  # 有「繳交」的是功課，有 CHANGES 的是課程異動，其他是小考
+    change = next((k for k in CHANGES if field.get(k)), None)
     try:
-        day = dt.date.fromisoformat(field.get("停課") or field.get("繳交") or field.get("日期", ""))
+        day = dt.date.fromisoformat(field.get(change) or field.get("繳交") or field.get("日期", ""))
     except ValueError:
         return None
     if not field.get("科目"):
         return None
-    if off:
-        return {"kind": "停課", "course": field["科目"], "date": day.isoformat(), "note": field.get("備註", ""), "hw": False, "off": True}
+    if change:
+        q = {"kind": change, "course": field["科目"], "date": day.isoformat(), "hw": False, "change": True,
+             "room": field.get("教室", ""), "time": field.get("時間", ""), "number": issue["number"]}
+        try:
+            q["until"] = dt.date.fromisoformat(field.get("直到", "")).isoformat()
+        except ValueError:
+            q["until"] = q["date"]
+        if change == "補課" and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d", q["time"]):
+            return None
+        return q if change != "換教室" or q["room"] else None
     kind = "功課" if hw else field.get("類型") if field.get("類型") in ("期中考", "期末考") else "小考"
-    return {"kind": kind, "course": field["科目"], "date": day.isoformat(), "note": field.get("內容" if hw else "範圍", ""), "hw": hw, "off": False}
+    return {"kind": kind, "course": field["科目"], "date": day.isoformat(), "note": field.get("內容" if hw else "範圍", ""), "hw": hw, "change": False}
 
 
 def quizzes():
@@ -117,6 +128,14 @@ def school_lines(data, day):
     return now + [t for _, t in later]
 
 
+def new_room(quiz_list, day, name, room):
+    """換教室：只有那天，或從那天起每週同一天。有好幾筆時，用日期最近的。"""
+    iso = day.isoformat()
+    hits = [q for q in quiz_list if q["kind"] == "換教室" and q["course"] == name and q["date"] <= iso <= q["until"]
+            and dt.date.fromisoformat(q["date"]).weekday() == day.weekday()]
+    return max(hits, key=lambda q: (q["date"], q["number"]))["room"] + "（換教室）" if hits else room
+
+
 def build_message(data, quiz_list, day):
     """回傳 (標題, 內容, 是否值得通知)。"""
     iso, tomorrow = day.isoformat(), (day + dt.timedelta(days=1)).isoformat()
@@ -129,12 +148,14 @@ def build_message(data, quiz_list, day):
     for c in classes:
         a, b = periods[c["start"]]["start"], periods[c["end"]]["end"]
         nums = f"第 {c['start']} 節" if c["start"] == c["end"] else f"第 {c['start']}-{c['end']} 節"
-        info = [c["room"], c["teacher"] + "老師" if c.get("teacher") else ""]
+        info = [new_room(quiz_list, day, c["name"], c["room"]), c["teacher"] + "老師" if c.get("teacher") else ""]
         slots.append((a, b, f"{a}-{b}" if a and b else nums, c["name"], info))  # 還沒填時間的節次，改寫第幾節
-    for x in data.get("extras", []):  # 只上這一天的課
+    makeups = [{"name": q["course"] + "補課", "room": q["room"], "date": q["date"], "start": q["time"][:5], "end": q["time"][6:]}
+               for q in quiz_list if q["kind"] == "補課"]
+    for x in data.get("extras", []) + makeups:  # 只上這一天的課
         if x["date"] == iso:
-            slots.append((x["start"], x["end"], f"{x['start']}-{x['end']}", x["name"], [x["room"], "只有今天"]))
-    offs = {q["course"] for q in quiz_list if q["off"] and q["date"] == iso}
+            slots.append((x["start"], x["end"], f"{x['start']}-{x['end']}", x["name"], [new_room(quiz_list, day, x["name"], x["room"]), "只有今天"]))
+    offs = {q["course"] for q in quiz_list if q["kind"] == "停課" and q["date"] == iso}
     off = list(dict.fromkeys(s[3] for s in slots if s[3] in offs or "全部課程" in offs))
     slots = [s for s in slots if s[3] not in off]
     if all(s[0] for s in slots):
@@ -150,7 +171,7 @@ def build_message(data, quiz_list, day):
     alerts, worth = [], bool(lines)
     for label, when in (("今天", iso), ("明天", tomorrow)):
         for q in quiz_list:
-            if q["date"] == when and not q["off"]:
+            if q["date"] == when and not q["change"]:
                 note = q["note"] if q["hw"] else q["note"].removesuffix(q["kind"]).strip()  # 前面已經寫了期末考，不重複
                 alerts.append(f"{label}{'要交' if q['hw'] else q['kind']}：{q['course']}" + (f"（{note}）" if note else ""))
                 worth = True
@@ -256,7 +277,7 @@ def daily(data, now):
 def added(issue, now):
     """新增小考或功課後的確認訊息。"""
     q = parse_quiz(issue)
-    if not q or q["off"]:  # 停課是在 LINE 聊天室記的，那裡已經回覆過了
+    if not q or q["change"]:  # 停課、補課、換教室是在 LINE 聊天室記的，那裡已經回覆過了
         return "不是小考或功課，不送確認"
     day = dt.date.fromisoformat(q["date"])
     kind, (when, what) = q["kind"], ("繳交", "內容") if q["hw"] else ("日期", "範圍")

@@ -139,9 +139,10 @@ const done=t=>{$('ok').textContent=t;$('ok').hidden=!t};
 
 function quiz(i){
   if(i.pull_request||i.user.login.toLowerCase()!=owner.toLowerCase())return;
-  const f={};for(const m of(i.body||'').matchAll(/^(科目|類型|日期|範圍|繳交|內容|停課|備註)[：:][ \t]*(.*?)\s*$/gm))f[m[1]]=m[2];
-  const hw=!!f.繳交,off=!!f.停課,date=f.停課||f.繳交||f.日期;
-  if(f.科目&&/^\d{4}-\d\d-\d\d$/.test(date)&&!isNaN(parse(date)))return{course:f.科目,date,note:(off?f.備註:hw?f.內容:f.範圍)||'',n:+i.number,hw,off,kind:off?'停課':hw?'功課':['期中考','期末考'].includes(f.類型)?f.類型:'小考'};
+  const f={};for(const m of(i.body||'').matchAll(/^(科目|類型|日期|範圍|繳交|內容|停課|補課|換教室|直到|時間|教室|備註)[：:][ \t]*(.*?)\s*$/gm))f[m[1]]=m[2];
+  const hw=!!f.繳交,ch=['停課','補課','換教室'].find(k=>f[k]),date=f[ch]||f.繳交||f.日期;
+  if(ch=='補課'&&!/^\d\d:\d\d-\d\d:\d\d$/.test(f.時間)||ch=='換教室'&&!f.教室)return;
+  if(f.科目&&/^\d{4}-\d\d-\d\d$/.test(date)&&!isNaN(parse(date)))return{course:f.科目,date,note:(ch?f.備註:hw?f.內容:f.範圍)||'',n:+i.number,hw,ch,room:f.教室||'',time:f.時間||'',until:f.直到||date,kind:ch||(hw?'功課':['期中考','期末考'].includes(f.類型)?f.類型:'小考')};
 }
 // ---------- 用這台裝置的鑰匙讀寫 GitHub ----------
 async function api(path,method='GET',body){
@@ -166,7 +167,7 @@ async function change(message,edit){
   edit(data);data.updated=new Date().toISOString();
   const bytes=new TextEncoder().encode(dump(data));
   await api('/contents/data.json','PUT',{message,sha,branch:'main',content:btoa(Array.from(bytes,b=>String.fromCharCode(b)).join(''))});
-  S={extras:[],events:[],...data,quizzes:S.quizzes,offs:S.offs};render();
+  S={extras:[],events:[],...data,quizzes:S.quizzes,changes:S.changes};render();
 }
 async function busy(b,work){
   b.disabled=true;
@@ -181,12 +182,12 @@ async function load(){
     if(!r.ok)throw 0;
     data=await r.json();
   }
-  S={extras:[],events:[],...data,quizzes:S?.quizzes||[],offs:S?.offs||[]};fail(bad);render();
+  S={extras:[],events:[],...data,quizzes:S?.quizzes||[],changes:S?.changes||[]};fail(bad);render();
   if(!repo||bad)return;
   try{
     const all=(await api('/issues?state=open&per_page=100')).map(quiz).filter(Boolean);
-    S.quizzes=all.filter(q=>!q.off);S.offs=all.filter(q=>q.off);render();
-  }catch{fail('暫時讀不到小考、功課和停課，請稍後再開一次。')}
+    S.quizzes=all.filter(q=>!q.ch);S.changes=all.filter(q=>q.ch);render();
+  }catch{fail('暫時讀不到小考、功課和停課補課，請稍後再開一次。')}
 }
 const refresh=()=>load().catch(()=>fail('讀不到課表，請檢查網路。如果剛改過 data.json，請確認格式正確。'));
 
@@ -200,11 +201,14 @@ const active=d=>!!termOf(d)&&!holiday(d);
 const per=n=>S.periods.find(p=>p.n==n)||{start:'',end:''};
 const ofDay=(d,t=shown())=>S.courses.filter(c=>c.term==t&&c.day==d).sort((a,b)=>a.start-b.start);
 // 只上某一天的課，例如補課
-const extras=ok=>S.extras.filter(x=>ok(x.date)).sort((a,b)=>a.date+a.start<b.date+b.start?-1:1);
-// 停課是在 LINE 跟 AI 說的，整天停課的科目寫「全部課程」
-const isOff=(d,c)=>S.offs.some(o=>o.date==d&&(o.course==c.name||o.course=='全部課程'));
+const makeups=()=>S.changes.filter(q=>q.ch=='補課').map(q=>({name:q.course+'補課',room:q.room,date:q.date,start:q.time.slice(0,5),end:q.time.slice(6)}));
+const extras=ok=>[...S.extras,...makeups()].filter(x=>ok(x.date)).sort((a,b)=>a.date+a.start<b.date+b.start?-1:1);
+// 停課、補課、換教室是在 LINE 跟 AI 說的，整天停課的科目寫「全部課程」
+const isOff=(d,c)=>S.changes.some(o=>o.ch=='停課'&&o.date==d&&(o.course==c.name||o.course=='全部課程'));
+// 換教室：只有那天，或從那天起每週同一天。有好幾筆時，用日期最近的
+const moved=(d,c)=>{const r=S.changes.filter(o=>o.ch=='換教室'&&o.course==c.name&&o.date<=d&&d<=o.until&&wd(o.date)==wd(d)).sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:a.n-b.n).at(-1);return r?{...c,room:r.room,moved:true}:c};
 // 某一天要上的課，每週的課和單次課程依時間排在一起；放假或不在學期中就只剩單次課程
-const itemsOf=d=>[...(active(d)?ofDay(wd(d),termOf(d)):[]).map(c=>({a:per(c.start).start,b:per(c.end).end,c})),...extras(x=>x==d).map(x=>({a:x.start,b:x.end,c:x,once:true}))].map(i=>isOff(d,i.c)?{...i,k:'off'}:i).sort((x,y)=>x.a&&y.a?x.a<y.a?-1:1:0);
+const itemsOf=d=>[...(active(d)?ofDay(wd(d),termOf(d)):[]).map(c=>({a:per(c.start).start,b:per(c.end).end,c})),...extras(x=>x==d).map(x=>({a:x.start,b:x.end,c:x,once:true}))].map(i=>({...i,c:moved(d,i.c),...isOff(d,i.c)&&{k:'off'}})).sort((x,y)=>x.a&&y.a?x.a<y.a?-1:1:0);
 // 標出上完的、正在上的和下一堂
 function mark(list,d){
   const t=taipei().slice(11,16);let next=false;
@@ -232,7 +236,7 @@ function render(){
     if(list.length&&list.every(i=>i.k=='past'))al.push('今天的課上完了');
     // 同一天同一類的合併成一行，只寫時間；完整的範圍在那一天的課表裡
     const by={};
-    for(const o of S.offs){const n=diff(S.today,o.date);if(n==0||n==1)(by[(n?'明天':'今天')+'停課']??=[]).push(o.course)}
+    for(const o of S.changes)if(o.ch=='停課'){const n=diff(S.today,o.date);if(n==0||n==1)(by[(n?'明天':'今天')+'停課']??=[]).push(o.course)}
     for(const q of S.quizzes){const n=diff(S.today,q.date);if(n==0||n==1)(by[(n?'明天':'今天')+(q.hw?'要交':q.kind)]??=[]).push(q.course+(/^\d\d:\d\d(-\d\d:\d\d)?/.exec(q.note||'')?.[0]??'').replace(/^/,' ').trimEnd())}
     for(const k of Object.keys(by).sort())al.push(`${k}：${by[k].join('、')}`);
     const e=S.exams.filter(e=>e.end>=S.today).sort((a,b)=>a.start<b.start?-1:1)[0];
@@ -244,8 +248,8 @@ function render(){
   drawTable();drawExams();drawAdmin();
 }
 const undo=(n,t)=>key?`<button class="x" data-quiz="${n}">${t}</button>`:`<a class="x e" target="_blank" rel="noopener" href="${esc(GH)}/issues/${n}">打開</a>`;
-// 還沒到的停課，全部列在整週課表下面
-const offList=()=>{const l=S.offs.filter(o=>o.date>=S.today).sort((a,b)=>a.date<b.date?-1:1);return l.length?'<h2>停課</h2>'+l.map(o=>`<div class="row"><div><b>${esc(o.course)}</b><small>${md(o.date)}${o.note?'，'+esc(o.note):''}</small></div>${undo(o.n,'移除')}</div>`).join(''):''};
+// 還沒到的停課、補課、換教室，全部列在整週課表下面
+const changeList=()=>{const l=S.changes.filter(o=>o.until>=S.today).sort((a,b)=>a.date<b.date?-1:1);return l.length?'<h2>停課、補課、換教室</h2>'+l.map(o=>`<div class="row"><div><b>${o.ch}：${esc(o.course)}</b><small>${md(o.date)}${o.until>o.date?`起每週${W[wd(o.date)-1]}`:''}${esc([o.time,o.room&&(o.ch=='換教室'?'改到 ':'')+o.room,o.note].filter(Boolean).map(t=>'，'+t).join(''))}</small></div>${undo(o.n,'移除')}</div>`).join(''):''};
 const once=l=>l.length?'<h2>單次課程</h2>'+l.map(x=>`<div class="cls${isOff(x.date,x)?' off':''}"><time>${x.start}<small>${x.end}</small></time><div><b>${esc(x.name)}</b><small>${md(x.date)}${x.room?'，'+esc(x.room):''}${isOff(x.date,x)?'，停課':''}</small></div></div>`).join(''):'';
 function drawTable(){
   const C=S.courses.filter(c=>c.term==shown()),soon=n=>termOf(dateOf(n))==shown(),rows=Math.max(9,...C.map(c=>c.end));
@@ -259,9 +263,9 @@ function drawTable(){
     $('v-table').innerHTML=`<table><thead><tr><th></th>${ds.map(d=>`<th${mine&&d==wd(S.today)?' class="on"':''}>${W[d-1]}</th>`).join('')}</tr></thead><tbody>${S.periods.filter(p=>p.n<=rows).map(p=>`<tr><th>${p.n}<small>${p.start}</small></th>${ds.map(d=>{
       const c=C.find(c=>c.day==d&&c.start<=p.n&&p.n<=c.end);
       if(!c)return'<td></td>';
-      const off=soon(d)&&!holiday(dateOf(d))&&isOff(dateOf(d),c);
-      return c.start==p.n?`<td class="on${off?' off':''}" rowspan="${c.end-c.start+1}" style="--c:var(--d${d%6})">${esc(c.name)}<small>${off?'停課':esc(c.room)}</small></td>`:'';
-    }).join('')}</tr>`).join('')}</tbody></table>`+offList()+once(extras(d=>d>=S.today))+pickTerm;return}
+      const off=soon(d)&&!holiday(dateOf(d))&&isOff(dateOf(d),c),at=soon(d)&&!holiday(dateOf(d))?moved(dateOf(d),c):c;
+      return c.start==p.n?`<td class="on${off?' off':''}" rowspan="${c.end-c.start+1}" style="--c:var(--d${d%6})">${esc(c.name)}<small>${off?'停課':(at.moved?'改到 ':'')+esc(at.room)}</small></td>`:'';
+    }).join('')}</tr>`).join('')}</tbody></table>`+changeList()+once(S.extras.filter(x=>x.date>=S.today).sort((a,b)=>a.date+a.start<b.date+b.start?-1:1).map(x=>moved(x.date,x)))+pickTerm;return}
   // 看的是最近這一天，還是只是別的學期的星期幾
   const d=dateOf(day),real=soon(day)||!pick&&extras(x=>x==d).length>0,off=real&&holiday(d);
   const list=real?mark(itemsOf(d),d):ofDay(day).map(c=>({a:per(c.start).start,b:per(c.end).end,c}));
@@ -270,7 +274,7 @@ function drawTable(){
   const due=real?S.quizzes.filter(q=>q.date==d):[],go=list.filter(i=>i.k!='off'),times=go.filter(i=>i.a&&i.b);
   $('v-table').innerHTML=`<div class="top"><h2>${esc(name)}</h2><small>${go.length?`${go.length} 門課${times.length?`，${times[0].a} 到 ${times.map(i=>i.b).sort().at(-1)}`:''}`:''}</small></div>`+
     (!real&&from>S.today?`<p class="due">${md(from)}開學後才開始上課</p>`:'')+(off?`<p class="due">放假：${esc(off.name)}</p>`:'')+due.map(q=>`<p class="due">${q.hw?'要交':q.kind}：${esc(q.course)}${q.note?`（${esc(q.note)}）`:''}</p>`).join('')+
-    list.map(({a,b,c,k='',once})=>`<div class="cls ${k}"><time>${a||`第${c.start}節`}<small>${b}</small></time><div><b>${esc(c.name)}</b><small>${[esc(c.room||''),c.teacher&&esc(c.teacher)+'老師',once?'只有這天':nums(c),{now:'上課中',next:'下一堂',off:'停課'}[k]].filter(Boolean).join('，')}</small></div></div>`).join('')+
+    list.map(({a,b,c,k='',once})=>`<div class="cls ${k}"><time>${a||`第${c.start}節`}<small>${b}</small></time><div><b>${esc(c.name)}</b><small>${[esc(c.room||'')+(c.moved?'（換教室）':''),c.teacher&&esc(c.teacher)+'老師',once?'只有這天':nums(c),{now:'上課中',next:'下一堂',off:'停課'}[k]].filter(Boolean).join('，')}</small></div></div>`).join('')+
     (list.length||off?'':'<p style="margin-top:16px">沒有課。</p>')+pickTerm;
 }
 
@@ -443,7 +447,7 @@ document.addEventListener('click',e=>{
   if(d.edit)return openEdit(d.edit,S[d.edit][d.i]);
   if(d.quiz){
     if(!b.textContent.startsWith('確定'))return b.textContent='確定'+b.textContent;
-    busy(b,()=>api('/issues/'+d.quiz,'PATCH',{state:'closed'})).then(()=>{for(const k of['quizzes','offs'])S[k]=S[k].filter(q=>q.n!=d.quiz);render();fail('');done('已移除。')},x=>fail(x.message));return}
+    busy(b,()=>api('/issues/'+d.quiz,'PATCH',{state:'closed'})).then(()=>{for(const k of['quizzes','changes'])S[k]=S[k].filter(q=>q.n!=d.quiz);render();fail('');done('已移除。')},x=>fail(x.message));return}
   if(d.v){view=d.v;sec='';form(false);fail('');done('');history.replaceState(null,'','#'+view);render();scrollTo(0,0)}
   else if(d.d){day=+d.d;render()}
 });
