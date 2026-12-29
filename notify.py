@@ -62,16 +62,19 @@ def parse_quiz(issue):
         return None
     if issue["user"]["login"].lower() != REPO.split("/")[0].lower():
         return None  # 專案是公開的，別人開的 issue 不算
-    field = dict(re.findall(r"^(科目|類型|日期|範圍|繳交|內容)[：:][ \t]*(.*?)\s*$", issue["body"] or "", re.M))
-    hw = bool(field.get("繳交"))  # 有「繳交」的是功課，其他是小考
+    field = dict(re.findall(r"^(科目|類型|日期|範圍|繳交|內容|停課|備註)[：:][ \t]*(.*?)\s*$", issue["body"] or "", re.M))
+    hw = bool(field.get("繳交"))  # 有「繳交」的是功課，有「停課」的是停課，其他是小考
+    off = bool(field.get("停課"))
     try:
-        day = dt.date.fromisoformat(field.get("繳交") or field.get("日期", ""))
+        day = dt.date.fromisoformat(field.get("停課") or field.get("繳交") or field.get("日期", ""))
     except ValueError:
         return None
     if not field.get("科目"):
         return None
+    if off:
+        return {"kind": "停課", "course": field["科目"], "date": day.isoformat(), "note": field.get("備註", ""), "hw": False, "off": True}
     kind = "功課" if hw else field.get("類型") if field.get("類型") in ("期中考", "期末考") else "小考"
-    return {"kind": kind, "course": field["科目"], "date": day.isoformat(), "note": field.get("內容" if hw else "範圍", ""), "hw": hw}
+    return {"kind": kind, "course": field["科目"], "date": day.isoformat(), "note": field.get("內容" if hw else "範圍", ""), "hw": hw, "off": False}
 
 
 def quizzes():
@@ -131,6 +134,9 @@ def build_message(data, quiz_list, day):
     for x in data.get("extras", []):  # 只上這一天的課
         if x["date"] == iso:
             slots.append((x["start"], x["end"], f"{x['start']}-{x['end']}", x["name"], [x["room"], "只有今天"]))
+    offs = {q["course"] for q in quiz_list if q["off"] and q["date"] == iso}
+    off = list(dict.fromkeys(s[3] for s in slots if s[3] in offs or "全部課程" in offs))
+    slots = [s for s in slots if s[3] not in off]
     if all(s[0] for s in slots):
         slots.sort(key=lambda s: s[0])
     lines = []
@@ -138,11 +144,13 @@ def build_message(data, quiz_list, day):
         lines.append(f"{time_text} {name}")
         if any(info):
             lines.append("　" + " ".join(filter(None, info)))
+    if off:
+        lines.append("停課：" + "、".join(off))
 
-    alerts, worth = [], bool(slots)
+    alerts, worth = [], bool(lines)
     for label, when in (("今天", iso), ("明天", tomorrow)):
         for q in quiz_list:
-            if q["date"] == when:
+            if q["date"] == when and not q["off"]:
                 note = q["note"] if q["hw"] else q["note"].removesuffix(q["kind"]).strip()  # 前面已經寫了期末考，不重複
                 alerts.append(f"{label}{'要交' if q['hw'] else q['kind']}：{q['course']}" + (f"（{note}）" if note else ""))
                 worth = True
@@ -248,7 +256,7 @@ def daily(data, now):
 def added(issue, now):
     """新增小考或功課後的確認訊息。"""
     q = parse_quiz(issue)
-    if not q:
+    if not q or q["off"]:  # 停課是在 LINE 聊天室記的，那裡已經回覆過了
         return "不是小考或功課，不送確認"
     day = dt.date.fromisoformat(q["date"])
     kind, (when, what) = q["kind"], ("繳交", "內容") if q["hw"] else ("日期", "範圍")
