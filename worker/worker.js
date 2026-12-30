@@ -1,6 +1,6 @@
 // LINE 上的課表 AI 和每天早上 6 點的通知，跑在 Cloudflare Workers 免費版。
 // 通知的時間在 wrangler.jsonc 的 crons，內容在下面的 notice()。
-// 課表和日期都由程式算好，AI 只負責聽懂問題和回答；停課、新增、修改、移除前一定先問過本人。
+// 課表和日期都由程式算好，AI 只負責聽懂問題和回答；新增、修改、移除前一定先問過本人。
 
 // ========== 想改 AI 的個性或模型，改這裡 ==========
 const STYLE = '用繁體中文，像同學聊天一樣簡短，最多五行。不要用 Markdown 符號。';
@@ -15,10 +15,11 @@ const REMEMBER = 6; // 記得最近幾次對話，超過 30 分鐘就忘掉
 
 const LINE = 'https://api.line.me';
 const W = '日一二三四五六';
-const HELP = '你可以這樣問我：\n・明天有什麼課？\n・星期三第一節在哪間教室？\n・微積分是哪個老師？\n・最近有什麼考試？\n・什麼時候可以退選？\n\n也可以直接新增：\n・下週三晚上7點考微積分第三章\n・星期五要交國文作業\n\n記錯了也可以改：\n・微積分改成星期四考\n・國文作業不用交了\n\n停課、補課、換教室也可以記：\n・下週三國文停課\n・國文 1/9 早上10點到12點補課\n・星期四的Linux換到BGC0614\n・國文沒有要停課了\n\n打「行事曆」可以看學校行事曆，打「通知」可以看今天早上 6 點的通知，打「用量」可以看 AI 還剩多少。';
+const HELP = '你可以這樣問我：\n・明天有什麼課？\n・星期三第一節在哪間教室？\n・微積分是哪個老師？\n・最近有什麼考試？\n・什麼時候可以退選？\n\n也可以直接新增：\n・下週三晚上7點考微積分第三章\n・星期五要交國文作業\n\n記錯了也可以改：\n・微積分改成星期四考\n・國文作業不用交了\n\n停課、補課、換教室也可以記：\n・下週三國文停課\n・國文 1/9 早上10點到12點補課\n・星期四的Linux換到BGC0614\n・國文沒有要停課了\n\n也可以在指定的時間提醒你：\n・明天通識課前10分鐘提醒我做線上測驗\n・今天晚上8點提醒我交作業\n・30分鐘後提醒我\n\n打「提醒」可以看設好的提醒，打「行事曆」可以看學校行事曆，打「通知」可以看今天早上 6 點的通知，打「用量」可以看 AI 還剩多少。';
 
 // ---------- 日期（都用台北時間的 YYYY-MM-DD 字串） ----------
 export const today = (now = Date.now()) => new Date(now + 8 * 36e5).toISOString().slice(0, 10);
+export const clockNow = (now = Date.now()) => new Date(now + 8 * 36e5).toISOString().slice(11, 16);
 export const plus = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
 const dow = d => new Date(d).getUTCDay();
 const gap = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
@@ -127,6 +128,8 @@ const what = q => q.kind === '換教室' ? `${md(q.date)}${q.until > q.date ? `�
 const changeText = (data, now, ids) => (data.changes || []).filter(q => (q.until || q.date) >= now).sort((a, b) => a.date < b.date ? -1 : 1)
   .map(q => `${ids ? `[編號 ${q.id}] ` : ''}${q.kind}：${q.course} ${what(q)}`).join('\n');
 
+const remindText = (data, ids) => (data.reminds || []).map(q => `${ids ? `[編號 ${q.id}] ` : ''}${md(q.date)} ${q.time} ${q.course}`).join('\n');
+
 export function prompt(data, items, now, history = []) {
   const days = Array.from({ length: DAYS_AHEAD + 1 }, (_, i) => plus(now, i)).map(d => {
     const { note, list } = dayInfo(data, d);
@@ -135,7 +138,7 @@ export function prompt(data, items, now, history = []) {
   return `你是大學生的課表小幫手。${STYLE}
 只能根據下面的資料回答，資料沒有的就說不知道，不要自己編。
 
-今天是 ${now} 星期${W[dow(now)]}。
+今天是 ${now} 星期${W[dow(now)]}，現在 ${data.clock}。
 
 【接下來每一天的課】
 ${days.join('\n')}
@@ -147,6 +150,9 @@ ${dueText(data, items, now, true)}
 
 【已經記下的停課、補課、換教室】（有編號的可以改，「全部課程」是那天整天停課）
 ${changeText(data, now, true) || '（沒有）'}
+
+【已經設好的提醒】（有編號的可以改，時間到了 LINE 會傳訊息）
+${remindText(data, true) || '（沒有）'}
 
 【學校行事曆】（不能用 change 修改，要改請他打開後台）
 ${calendarText(data, now) || '（沒有資料）'}
@@ -160,13 +166,13 @@ ${history.map(h => `使用者：${h.u}\n你：${h.a}`).join('\n') || '（沒有�
 只輸出一個 JSON 物件，不要有其他文字。
 
 一、只是問問題或聊天：{"do":"answer","reply":"你的回答"}
-二、要記下、修改或移除小考、功課、停課、補課和換教室：{"do":"change","list":[...]}，一句話說了幾件事就放幾項，最多三項，每一項是：
+二、要記下、修改或移除小考、功課、停課、補課、換教室和提醒：{"do":"change","list":[...]}，一句話說了幾件事就放幾項，最多三項，每一項是：
 - 新增：{"op":"add","kind":"類型","course":"科目","date":"YYYY-MM-DD","time":"時間","note":"範圍或內容"}
 - 修改：{"op":"edit","id":編號,"kind":"","date":"","time":"","note":""}，只填有要改的，其他留空字串。只能改同一科，不能換科目
 - 移除：{"op":"delete","id":編號}
 
 規則：
-- kind 只能是「小考」「期中考」「期末考」「功課」「停課」「補課」「換教室」。沒說是哪種考試就寫小考；作業和報告都是功課。考試不能改成功課，要移除再新增。
+- kind 只能是「小考」「期中考」「期末考」「功課」「停課」「補課」「換教室」「提醒」。沒說是哪種考試就寫小考；作業和報告都是功課。考試不能改成功課，要移除再新增。
 - 某一天的某一科不用上課（停課、老師請假、不用去上課），kind 寫「停課」，用 add，就算那天那科已經有考試或功課也一樣。例如「下禮拜三的國文會停課一次」：
   {"do":"change","list":[{"op":"add","kind":"停課","course":"國文(一)","date":"查表找到的下週三","time":"","note":""}]}
 - 整天都停課（例如颱風），course 寫「全部課程」。停課的 note 只寫原因，沒說就空字串。
@@ -175,6 +181,10 @@ ${history.map(h => `使用者：${h.u}\n你：${h.a}`).join('\n') || '（沒有�
 - 換教室：{"op":"add","kind":"換教室","course":"科目","date":"YYYY-MM-DD","room":"新教室","weekly":false,"note":""}。只換一次 weekly 是 false；說「以後都」「每週」才是 true，那時 date 寫下一次上課的日期。一科每週上兩天、兩天都要換，就放兩項。線上上課的 room 寫「線上」。
 - 某天的課改到別的時間上，要放兩項：原本那天「停課」，新的時間「補課」。
 - 修改補課和換教室用 edit，只填有要改的 date、time、room。取消就用 delete。
+- 使用者要你在某個時間提醒他（有說幾點、上課前幾分鐘、或多久以後），kind 寫「提醒」，不要記成功課：{"op":"add","kind":"提醒","text":"要做的事","date":"YYYY-MM-DD","time":"","course":"","before":0,"after":0}。時間只用下面一種寫法，不要自己加減：
+  說幾點就寫 time，例如晚上八點是 "20:00"；說某一科上課前幾分鐘，就寫 course 和 before（分鐘）；說多久以後，就只寫 after（分鐘）。
+  例如「明天通識課前10分鐘提醒我做線上測驗」：{"do":"change","list":[{"op":"add","kind":"提醒","text":"做通識的線上測驗","date":"明天的日期","time":"","course":"通識教育講座","before":10,"after":0}]}
+- 要提醒但完全沒說時間，用 answer 問幾點。提醒只能一次一次設，不能每天或每週自動重複，使用者要重複時用 answer 告訴他。改提醒用 edit，取消用 delete。
 - 只是問有沒有停課、補課、換教室，用 answer 看上面的表回答；標【停課】的課那天不用上。
 - 同一科、同一天已經有編號時，是要修改那一項，不要重複新增。不同科目一定是另一項，要用 add。
 - 一句話提到兩科，list 就要有兩項，不可以漏掉。例如編號 7 是國文小考，使用者說「國文改成上課時間考，同一天晚上八點還有英文考試」：
@@ -423,15 +433,40 @@ function checkRoom(data, old, x, now) {
   return { op: old ? 'edit' : 'add', id: old?.id, kind: '換教室', hw: false, course, date, until, room, note: (text(x.note) || old?.note || '').slice(0, 60) };
 }
 
+// 在指定的時間提醒。要提醒的事放在 course，時間由程式算，不讓 AI 加減
+function checkRemind(data, old, x, now) {
+  const what = (text(x.text) || old?.course || text(x.note) || (text(x.course) && `${text(x.course)}要上課了`) || '時間到了').slice(0, 40);
+  const after = +x.after || 0, before = +x.before || 0;
+  let date = text(x.date) || old?.date || now, time = text(x.time).replace(/^(\d):/, '0$1:');
+  if (after > 0) {
+    const t = new Date(Date.parse(`${now}T${data.clock}:00Z`) + Math.round(after) * 6e4).toISOString();
+    date = t.slice(0, 10); time = t.slice(11, 16);
+  } else if (!time && text(x.course)) {
+    if (!realDate(date)) return `「${what}」是哪一天要提醒？`;
+    const day = onDay(data, date), course = pickCourse(day, text(x.course));
+    if (!course) return `${md(date)}沒有${text(x.course)}的課，請直接說幾點要提醒。`;
+    const start = [...(data.holidays.some(h => h.date === date) ? [] : merged(data, termOf(data, date)?.name, dow(date) || 7)).map(c => ({ name: c.name, a: data.periods.find(p => p.n === c.start).start })), ...extras(data, d => d === date).map(e => ({ name: e.name, a: e.start }))]
+      .filter(c => c.name === course && c.a).map(c => c.a).sort()[0];
+    if (!start) return `不知道${course}幾點上課，請直接說幾點要提醒。`;
+    const t = new Date(Date.parse(`${date}T${start}:00Z`) - Math.round(before) * 6e4).toISOString();
+    date = t.slice(0, 10); time = t.slice(11, 16);
+  }
+  time ||= old?.time || '';
+  if (!realDate(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return `「${what}」要在哪一天、幾點提醒？例如「明天下午3點10分提醒我${what}」。`;
+  if (`${date} ${time}` <= `${now} ${data.clock}`) return `${md(date)} ${time} 已經過了，請換一個時間。`;
+  if (gap(now, date) > 365) return '太久以後了，最多只能設一年內的提醒。';
+  return { op: old ? 'edit' : 'add', id: old?.id, kind: '提醒', hw: false, course: what, date, time, note: '' };
+}
+
 // 把 AI 說的一項檢查一遍，整理成 { op, id, kind, hw, course, date, note }，補課和換教室還有 room、time、until；有問題就回傳要問使用者的話
 function check(data, items, x, now) {
   const old = x.op === 'add' ? null : (items || []).find(q => q.id === +x.id);
   if (x.op !== 'add' && !old) return '找不到你要改的那一項，請說清楚是哪一科、哪一天的。';
   if (x.op === 'delete') return { ...old, op: 'delete' };
-  const change = CHANGE.find(k => k === (text(x.kind) || old?.kind));
+  const special = [...CHANGE, '提醒'], change = special.find(k => k === (text(x.kind) || old?.kind));
   // 停課、補課、換教室和考試是不同的事，不能互相改，變成新增一項
-  if (old && change !== CHANGE.find(k => k === old.kind)) return check(data, items, { ...x, op: 'add', course: text(x.course) || old.course, date: text(x.date) || old.date }, now);
-  if (change) return { 停課: checkOff, 補課: checkExtra, 換教室: checkRoom }[change](data, old, x, now);
+  if (old && change !== special.find(k => k === old.kind)) return check(data, items, { ...x, op: 'add', course: text(x.course) || old.course, date: text(x.date) || old.date }, now);
+  if (change) return { 停課: checkOff, 補課: checkExtra, 換教室: checkRoom, 提醒: checkRemind }[change](data, old, x, now);
   const hw = old ? old.hw : text(x.kind) === '功課';
   const kind = hw ? '功課' : EXAM.includes(text(x.kind)) ? text(x.kind) : old?.kind || '小考';
   const date = text(x.date) || old?.date || '', wanted = text(x.course) || old?.course || '';
@@ -455,7 +490,7 @@ const show = q => `${OP[q.op]}${q.kind}：${q.course}\n${what(q)}`;
 const SAME = ['kind', 'course', 'date', 'note', 'room', 'time', 'until'];
 function confirm(data, items, list, now) {
   const all = [];
-  items = [...(items || []), ...(data.changes || [])];
+  items = [...(items || []), ...(data.changes || []), ...(data.reminds || [])];
   for (const x of list.slice(0, 3)) {
     const q = check(data, items, x, now);
     if (typeof q === 'string') return say(q);
@@ -464,7 +499,7 @@ function confirm(data, items, list, now) {
     all.push(q);
   }
   if (!all.length) return say('這一項本來就是這樣記的，不用改。');
-  const pack = () => JSON.stringify(all.map(q => q.op === 'delete' ? ['delete', q.id] : [q.op, q.id || 0, q.kind, q.course, q.date, q.note, ...(q.kind === '補課' ? [q.room, q.time] : q.kind === '換教室' ? [q.room, q.until] : [])]));
+  const pack = () => JSON.stringify(all.map(q => q.op === 'delete' ? ['delete', q.id] : [q.op, q.id || 0, q.kind, q.course, q.date, q.note, ...(q.kind === '提醒' ? ['', q.time] : q.kind === '補課' ? [q.room, q.time] : q.kind === '換教室' ? [q.room, q.until] : [])]));
   const body = () => `這樣對嗎？\n\n${all.map(show).join('\n\n')}`;
   // LINE 規定按鈕資料最多 300 字、內容最多 240 字，太長就縮短最長的備註
   while (pack().length > 300 || body().length > 240) { const q = all.reduce((a, b) => b.note.length > a.note.length ? b : a); if (!q.note) break; q.note = q.note.slice(0, -1); }
@@ -481,14 +516,20 @@ async function save(env, raw) {
   if (raw === 'no') return say('好，沒有更動。');
   const list = JSON.parse(raw);
   if (!Array.isArray(list[0])) return say('這是舊的按鈕，請再跟我說一次要記什麼。');
-  if (!env.GITHUB_KEY) return say(`還沒設定 GitHub 鑰匙，請到這裡新增：\n${site(env)}#quiz`);
-  const api = `https://api.github.com/repos/${env.REPO}/issues`, open = await get(api + '?state=open&per_page=100', env.GITHUB_KEY), done = [];
+  const isRemind = ([, id, k]) => id >= FIRST || k === '提醒', onlyRemind = list.every(isRemind);
+  if (!onlyRemind && !env.GITHUB_KEY) return say(`還沒設定 GitHub 鑰匙，請到這裡新增：\n${site(env)}#quiz`);
+  const api = `https://api.github.com/repos/${env.REPO}/issues`, open = onlyRemind ? [] : await get(api + '?state=open&per_page=100', env.GITHUB_KEY), done = [];
   const send = async (url, method, body) => {
     const r = await fetch(url, { method, headers: { 'User-Agent': 'csie-timetable', Authorization: 'Bearer ' + env.GITHUB_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) throw Error('GitHub ' + r.status);
   };
   try {
     for (const [op, id, k, c, d, n, room, more] of list) {
+      if (isRemind([op, id, k])) {
+        const r = await remind(env, { op, id, course: c, date: d, time: more });
+        done.push(r.error || show({ ...r.q, op }).replace(OP[op], { add: '已新增', edit: '已改成', delete: '已移除' }[op]));
+        continue;
+      }
       const kind = k === 1 ? '功課' : k || '小考', hw = kind === '功課', old = op === 'add' ? null : open.filter(x => x.number === id).map(x => parseIssue(env, x))[0];
       if (op !== 'add' && !old) { done.push('有一項已經不在了，沒有更動。'); continue; }
       if (op === 'delete') { await send(`${api}/${id}`, 'PATCH', { state: 'closed' }); done.push(show({ ...old, op }).replace('移除', '已移除')); continue; }
@@ -505,12 +546,13 @@ async function save(env, raw) {
   return say(done.join('\n\n'));
 }
 
-export async function answer(env, e, now = today(), token = '', history = []) {
+export async function answer(env, e, now = today(), token = '', history = [], clock = clockNow()) {
   if (e.type === 'postback') return save(env, e.postback.data);
   if (e.message.type !== 'text') return say('我只看得懂文字。\n\n' + HELP);
   const text = e.message.text.trim().slice(0, 500);
   if (env.USAGE && text.length <= 20 && /用量|額度/.test(text)) return say(await usage(env, token));
-  const { data, items } = await load(env);
+  const [{ data, items }, reminds] = await Promise.all([load(env), remind(env).catch(e => (console.error('remind', e.message), []))]);
+  data.clock = clock; data.reminds = reminds;
   // 常用的問法不經過 AI，又快又不會錯
   const word = text.replace(/[\s?？!！。]/g, '').replace(/(有)?(什麼|哪些)課$|的課$|課表$/, '') || '課表';
   const near = { 今天: 0, 今日: 0, 明天: 1, 後天: 2 }[word];
@@ -521,6 +563,7 @@ export async function answer(env, e, now = today(), token = '', history = []) {
   }
   if (/^(小考|功課|作業|考試|期中考|期末考)$/.test(word)) return say(dueText(data, items, now));
   if (/^(學校)?(行事曆|日程)$/.test(word)) return say(`學校行事曆\n\n${calendarText(data, now, 12) || '目前沒有資料。'}\n\n完整的在這裡：\n${site(env)}#calendar`);
+  if (word === '提醒') return say(reminds.length ? `設好的提醒\n\n${remindText(data)}\n\n要取消或改時間，直接跟我說就好。` : '目前沒有設提醒。\n你可以說「明天通識課前10分鐘提醒我做線上測驗」。');
   if (word === '通知') return say(notice(data, items, now) || '今天沒有要通知的。');
   if (/^(說明|幫助|help|你好|嗨|hi)$/i.test(word)) return say(HELP);
   let r;
@@ -530,10 +573,54 @@ export async function answer(env, e, now = today(), token = '', history = []) {
 }
 
 // ---------- 記得剛剛的對話 ----------
-// Durable Object：Cloudflare 上的一個小記事本，只存最近幾次對話
+// Durable Object：Cloudflare 上的一個小記事本，存最近幾次對話，還有設好的提醒。
+// 它可以設鬧鐘（setAlarm），時間到了 Cloudflare 會執行 alarm()
+const FIRST = 100001; // 提醒的編號從這裡開始，才不會和 GitHub 的編號重複
 export class Chat {
-  constructor(ctx) { this.box = ctx.storage; }
+  constructor(ctx, env) { this.box = ctx.storage; this.env = env; }
+  async reminds() { return (await this.box.get('reminds')) || []; }
+  // 存起來，再把鬧鐘設成最早的那一個
+  async keep(list, retry = Infinity) {
+    list.sort((a, b) => a.at - b.at);
+    await this.box.put('reminds', list);
+    if (list.length) await this.box.setAlarm(Math.min(retry, ...list.filter(q => retry === Infinity || q.at > Date.now()).map(q => q.at)));
+    else await this.box.deleteAlarm();
+  }
+  async remind(req) {
+    const list = await this.reminds();
+    if (req.method !== 'POST') return list;
+    const { op, id, course, date, time } = await req.json(), old = list.find(q => q.id === id);
+    if (op !== 'add' && !old) return { error: '這個提醒已經傳過或移除了，沒有更動。' };
+    if (op === 'delete') { await this.keep(list.filter(q => q !== old)); return { q: old }; }
+    const at = Date.parse(`${date}T${time}:00+08:00`);
+    if (!(at > Date.now())) return { error: `${md(date)} ${time} 已經過了，沒有設提醒。` };
+    if (list.some(q => q !== old && q.at === at && q.course === course)) return { error: `「${course}」這個提醒已經有了。` };
+    if (op === 'add' && list.length >= 50) return { error: '提醒太多了，請先移除一些。' };
+    const next = (await this.box.get('next')) || FIRST, q = { id: old?.id || next, kind: '提醒', course, date, time, note: '', at, key: crypto.randomUUID() };
+    if (!old) await this.box.put('next', next + 1);
+    await this.keep([...list.filter(o => o !== old), q]);
+    return { q };
+  }
+  // 時間到了：傳到 LINE。失敗就每分鐘再試一次，半小時後放棄
+  async alarm() {
+    let failed = false;
+    for (const q of (await this.reminds()).filter(q => q.at <= Date.now() + 1000)) {
+      let ok = false;
+      try {
+        const r = await fetch(LINE + '/v2/bot/message/push', {
+          method: 'POST', headers: { Authorization: 'Bearer ' + await lineToken(this.env), 'Content-Type': 'application/json', 'X-Line-Retry-Key': q.key },
+          body: JSON.stringify({ to: this.env.OWNER_ID, messages: [say(`提醒：${q.course}\n（${q.time}）`)] }),
+        });
+        ok = r.ok || r.status === 409; // 409 是已經傳過了
+        if (!ok) throw Error(`LINE ${r.status} ${await r.text()}`);
+      } catch (e) { console.error('alarm', e.message); }
+      if (ok || Date.now() - q.at > 30 * 6e4) await this.box.put('reminds', (await this.reminds()).filter(o => o.key !== q.key));
+      else failed = true;
+    }
+    await this.keep(await this.reminds(), failed ? Date.now() + 6e4 : Infinity);
+  }
   async fetch(req) {
+    if (new URL(req.url).pathname === '/remind') return Response.json(await this.remind(req));
     const now = Date.now(), log = ((await this.box.get('log')) || []).filter(h => now - h.t < 30 * 6e4);
     if (req.method === 'POST') await this.box.put('log', [...log, { ...await req.json(), t: now }].slice(-REMEMBER));
     return Response.json(log);
@@ -544,6 +631,12 @@ const chat = async (env, add) => {
   try { return await (await env.CHAT.get(env.CHAT.idFromName('me')).fetch('https://chat/', add && { method: 'POST', body: JSON.stringify(add) })).json(); }
   catch (e) { console.error('chat', e.message); return []; } // 記不得也要能回答
 };
+
+// 讀取或修改提醒
+async function remind(env, change) {
+  if (!env.CHAT) return change ? { error: '還不能設提醒。' } : [];
+  return (await env.CHAT.get(env.CHAT.idFromName('me')).fetch('https://chat/remind', change && { method: 'POST', body: JSON.stringify(change) })).json();
+}
 
 // ---------- LINE ----------
 export async function signed(secret, body, signature) {
